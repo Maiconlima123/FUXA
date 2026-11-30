@@ -119,6 +119,7 @@ describe('runtime redis bridge capacity', function () {
             assert.deepEqual(events.map(function (entry) { return entry.type; }),
                 ['tag.changed', 'tag.changed', 'tag.changed']);
             assert.deepEqual(events[2].payload, {
+                v: 1,
                 deviceId: 'dev1',
                 tagId: 'tag1',
                 value: 3,
@@ -157,8 +158,8 @@ describe('runtime redis bridge capacity', function () {
             assert.equal(new Date(events[0].ts).toISOString(), events[0].ts);
             assert.equal(events[0].payload.count, 2);
             assert.deepEqual(events[0].payload.changes, [
-                { deviceId: 'dev1', tagId: 'tag1', value: 7, timestamp: 1002, quality: 'bad' },
-                { deviceId: 'dev1', tagId: 'tag2', value: 'a', timestamp: 1001, quality: 'good' }
+                { v: 1, deviceId: 'dev1', tagId: 'tag1', value: 7, timestamp: 1002, quality: 'bad' },
+                { v: 1, deviceId: 'dev1', tagId: 'tag2', value: 'a', timestamp: 1001, quality: 'good' }
             ]);
 
             const args = ctx.client.xaddCalls[0];

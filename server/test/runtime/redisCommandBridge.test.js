@@ -247,7 +247,7 @@ describe('runtime redis command bridge', function () {
         assert.deepEqual(events[0].payload, result);
 
         const xadd = ctx.client.xaddCalls[0];
-        assert.equal(xadd[0], 'stream:fuxa:events');
+        assert.equal(xadd[0], 'stream:fuxa:commands');
         assert.equal(xadd[xadd.indexOf('type') + 1], 'command.result');
 
         assert.equal(ctx.client.xackCalls.length, 1);
@@ -519,6 +519,102 @@ describe('runtime redis command bridge', function () {
 
         await ctx.bridge.stop();
     });
+
+    it('publishes command.result on the command stream, not on the events stream (f)', async function () {
+        const ctx = setup();
+        ctx.bridge.start();
+        assert.equal(ctx.bridge.resultStream, 'stream:fuxa:commands');
+        assert.equal(ctx.bridge.eventStream, 'stream:fuxa:events');
+        assert.equal(ctx.bridge.resultAlsoEvents, false);
+
+        const result = await ctx.bridge.handleStreamEntry('1-0', toFields(buildCommand({ commandId: 'cmd-stream' })));
+
+        assert.equal(result.ok, true);
+        assert.equal(ctx.client.xaddCalls.length, 1, 'exactly one stream received the result');
+        const xadd = ctx.client.xaddCalls[0];
+        assert.equal(xadd[0], 'stream:fuxa:commands');
+        assert.equal(xadd[xadd.indexOf('type') + 1], 'command.result');
+
+        const events = resultEvents(ctx.client);
+        assert.equal(events[0].type, 'command.result');
+        assert.equal(events[0].payload.commandId, 'cmd-stream');
+        assert.equal(events[0].payload.ok, true);
+
+        await ctx.bridge.stop();
+    });
+
+    it('honors FUXA_COMMAND_RESULTS_STREAM when set', async function () {
+        const ctx = setup({
+            env: { FUXA_REDIS_COMMAND_ENABLED: 'true', FUXA_COMMAND_RESULTS_STREAM: 'stream:fuxa:command-results' }
+        });
+        ctx.bridge.start();
+        assert.equal(ctx.bridge.resultStream, 'stream:fuxa:command-results');
+
+        await ctx.bridge.handleStreamEntry('1-0', toFields(buildCommand()));
+
+        assert.equal(ctx.client.xaddCalls.length, 1);
+        assert.equal(ctx.client.xaddCalls[0][0], 'stream:fuxa:command-results');
+
+        await ctx.bridge.stop();
+    });
+
+    it('also publishes on the events stream with FUXA_COMMAND_RESULTS_ALSO_EVENTS=true (g)', async function () {
+        const ctx = setup({
+            env: { FUXA_REDIS_COMMAND_ENABLED: 'true', FUXA_COMMAND_RESULTS_ALSO_EVENTS: 'true' }
+        });
+        ctx.bridge.start();
+        assert.equal(ctx.bridge.resultAlsoEvents, true);
+
+        await ctx.bridge.handleStreamEntry('1-0', toFields(buildCommand({ commandId: 'cmd-both' })));
+
+        assert.equal(ctx.client.xaddCalls.length, 2, 'one entry per stream');
+        const streams = ctx.client.xaddCalls.map(function (args) { return args[0]; }).sort();
+        assert.deepEqual(streams, ['stream:fuxa:commands', 'stream:fuxa:events']);
+
+        const events = resultEvents(ctx.client);
+        assert.equal(events.length, 2);
+        for (const event of events) {
+            assert.equal(event.type, 'command.result');
+            assert.equal(event.payload.commandId, 'cmd-both');
+            assert.equal(event.payload.value, 42);
+        }
+        assert.notEqual(events[0].eventId, events[1].eventId, 'each stream entry keeps its own eventId');
+
+        await ctx.bridge.stop();
+    });
+
+    it('does not duplicate the result when the events stream is also the result stream', async function () {
+        const ctx = setup({
+            env: {
+                FUXA_REDIS_COMMAND_ENABLED: 'true',
+                FUXA_COMMAND_RESULTS_ALSO_EVENTS: 'true',
+                FUXA_COMMAND_RESULTS_STREAM: 'custom:results'
+            },
+            options: { eventStream: 'custom:results' }
+        });
+        ctx.bridge.start();
+
+        await ctx.bridge.handleStreamEntry('1-0', toFields(buildCommand()));
+
+        assert.equal(ctx.client.xaddCalls.length, 1);
+
+        await ctx.bridge.stop();
+    });
+
+    it('skips and acks command.result entries that arrive on the command stream', async function () {
+        const ctx = setup();
+        ctx.bridge.start();
+
+        const reply = buildCommand({ type: 'command.result', commandId: 'cmd-self' });
+        const result = await ctx.bridge.handleStreamEntry('7-0', toFields(reply));
+
+        assert.equal(result, null, 'a result is not a command');
+        assert.equal(ctx.client.xaddCalls.length, 0, 'no result-of-a-result is published');
+        assert.equal(ctx.devices.state.writes.length, 0);
+        assert.deepEqual(ctx.client.xackCalls[0], ['stream:fuxa:commands', 'fuxa-command-executor', '7-0']);
+
+        await ctx.bridge.stop();
+    });
 });
 
 describe('runtime redis command bridge configuration', function () {
@@ -528,7 +624,9 @@ describe('runtime redis command bridge configuration', function () {
         assert.equal(config.commandStream, 'stream:fuxa:commands');
         assert.equal(config.group, 'fuxa-command-executor');
         assert.equal(config.url, 'redis://127.0.0.1:6379/0');
-        assert.equal(config.resultStream, 'stream:fuxa:events');
+        assert.equal(config.resultStream, 'stream:fuxa:commands');
+        assert.equal(config.resultAlsoEvents, false);
+        assert.equal(config.eventStream, 'stream:fuxa:events');
         assert.equal(config.timeoutMs, 5000);
         assert.equal(config.blockMs, 5000);
         assert.deepEqual(config.allowlist, []);
@@ -553,11 +651,41 @@ describe('runtime redis command bridge configuration', function () {
         assert.equal(config.timeoutMs, 1500);
         assert.deepEqual(config.allowlist, ['tag1', 'tag2']);
         assert.equal(config.url, 'redis://user:secret@redis.example:6380/2');
-        assert.equal(config.resultStream, 'custom:events');
+        assert.equal(config.resultStream, 'custom:commands', 'results follow the command stream by default');
+        assert.equal(config.eventStream, 'custom:events');
     });
 
-    it('finds tags by map key or by tag id', function () {
-        const devices = {
+    it('resolves the command result destination from the dedicated flag', function () {
+        const defaults = redisCommandBridge.resolveCommandConfig({}, {});
+        assert.equal(defaults.resultStream, defaults.commandStream,
+            'empty flag: results share the command stream');
+        assert.equal(defaults.resultAlsoEvents, false, 'legacy event duplication is opt-in');
+
+        const dedicated = redisCommandBridge.resolveCommandConfig({}, {
+            FUXA_COMMAND_RESULTS_STREAM: 'stream:fuxa:command-results'
+        });
+        assert.equal(dedicated.resultStream, 'stream:fuxa:command-results');
+
+        const both = redisCommandBridge.resolveCommandConfig({}, {
+            FUXA_COMMAND_RESULTS_STREAM: 'stream:fuxa:command-results',
+            FUXA_COMMAND_RESULTS_ALSO_EVENTS: 'true'
+        });
+        assert.equal(both.resultStream, 'stream:fuxa:command-results');
+        assert.equal(both.resultAlsoEvents, true);
+
+        const legacy = redisCommandBridge.resolveCommandConfig({}, {
+            FUXA_REDIS_COMMAND_RESULT_STREAM: 'legacy:results'
+        });
+        assert.equal(legacy.resultStream, 'legacy:results', 'the old flag keeps working');
+
+        const precedence = redisCommandBridge.resolveCommandConfig({}, {
+            FUXA_COMMAND_RESULTS_STREAM: 'new:results',
+            FUXA_REDIS_COMMAND_RESULT_STREAM: 'legacy:results'
+        });
+        assert.equal(precedence.resultStream, 'new:results', 'the documented flag wins');
+    });
+
+    it('finds tags by map key or by tag id', function () {        const devices = {
             dev1: { id: 'dev1', tags: { key1: { id: 'tag-1', type: 'Int' } } }
         };
         assert.equal(redisCommandBridge.findProjectTag(devices, 'key1').deviceId, 'dev1');

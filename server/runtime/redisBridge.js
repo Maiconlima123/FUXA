@@ -28,17 +28,31 @@
  *   FUXA_REDIS_VALUES_MAX_TAGS   in-memory bound for the values map (default 20000)
  *
  * Tag changes:
- *  - batching disabled (default): one `tag.changed` event per tag, exactly as
- *    before this option existed;
+ *  - batching disabled (default): one `tag.changed` event per tag;
  *  - batching enabled: every change is kept in a per-(device,tag) map (last
  *    write wins) and flushed once per window as one event:
  *
  *      { version, eventId, type: 'tag.changed.batch', ts, source: 'fuxa',
  *        payload: { count, changes: [
- *          { deviceId, tagId, value, timestamp, quality }, ... ] } }
+ *          { v: 1, deviceId, tagId, value, timestamp, quality }, ... ] } }
  *
  *    A batch never exceeds FUXA_REDIS_BATCH_MAX changes; bigger bursts are
  *    split into several events inside the same window.
+ *
+ * Publish only on change (FUXA_REDIS_EVENTS_ON_CHANGE, default 'true'):
+ *  - the bridge keeps an in-memory {value, quality} per (device,tag) and only
+ *    emits `tag.changed` when the value or the quality actually differs from
+ *    the last published one. Most PLC scans republish the same value every
+ *    cycle, so this removes the bulk of the stream traffic;
+ *  - the change cache is reset on every (re)connect, on runtime start and when
+ *    the project tag/device set changes (`project-tags:changed`), so the first
+ *    value after a reload is always published;
+ *  - `fuxa:catalog:values` follows the same comparison: a tag is only marked
+ *    dirty when its value/quality changed, and a full rewrite still happens on
+ *    (re)connect and on demand (`flushValues({force:true})`);
+ *  - `false` restores the old behaviour (publish every scanned value) without
+ *    a code deploy. The change payload always carries the additive `v: 1`
+ *    field; consumers must ignore unknown fields.
  *
  * Live values key:
  *  - `fuxa:catalog:values` is written as a Redis hash (field = tagId, value =
@@ -81,6 +95,10 @@ const DEFAULT_VALUES_MAX_TAGS = 20000;
 // one HSET carries up to 500 fields (1000 arguments): big enough to keep 10k
 // tags down to ~20 commands, small enough to stay well under client limits.
 const VALUES_CHUNK_FIELDS = 500;
+
+// payload version stamped on every tag change (additive: consumers that do not
+// know the field simply ignore it).
+const TAG_CHANGE_PAYLOAD_VERSION = 1;
 
 function isFilled(value) {
     return value !== undefined && value !== null && value !== '';
@@ -132,6 +150,55 @@ function parseValuesKeyType(value) {
         return 'string';
     }
     return 'hash';
+}
+
+/**
+ * Canonical form used by the on-change filter. Numbers and booleans are
+ * compared by their string form so a driver that alternates between 10 and
+ * "10" for the same PLC value does not produce a phantom change; strings are
+ * compared verbatim (leading/trailing spaces can be meaningful). Anything that
+ * is not a JSON scalar (object/array) is never considered equal to another
+ * value and is always published.
+ */
+function canonicalChangeValue(value) {
+    if (value === null || value === undefined) {
+        // distinct from the empty string: null -> "" is a real transition
+        return '\u0000null';
+    }
+    if (typeof value === 'boolean') {
+        return value ? '1' : '0';
+    }
+    if (typeof value === 'number') {
+        return String(value);
+    }
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (typeof value === 'bigint') {
+        return String(value);
+    }
+    return null;
+}
+
+function changeValuesEqual(previous, next) {
+    if (previous === next) {
+        return true;
+    }
+    const left = canonicalChangeValue(previous);
+    const right = canonicalChangeValue(next);
+    if (left === null || right === null) {
+        return false;
+    }
+    return left === right;
+}
+
+function sameQuality(previous, next) {
+    if (previous === next) {
+        return true;
+    }
+    const left = previous === null || previous === undefined ? null : String(previous);
+    const right = next === null || next === undefined ? null : String(next);
+    return left === right;
 }
 
 function generateEventId() {
@@ -360,7 +427,9 @@ function resolveConfig(settings, env) {
         valuesKeyType: parseValuesKeyType(env.FUXA_REDIS_VALUES_KEY_TYPE),
         valuesFlushMs: clampInteger(env.FUXA_REDIS_VALUES_FLUSH_MS,
             MIN_VALUES_FLUSH_MS, MAX_VALUES_FLUSH_MS, DEFAULT_VALUES_FLUSH_MS),
-        valuesMaxTags: clampInteger(env.FUXA_REDIS_VALUES_MAX_TAGS, 1, 1000000, DEFAULT_VALUES_MAX_TAGS)
+        valuesMaxTags: clampInteger(env.FUXA_REDIS_VALUES_MAX_TAGS, 1, 1000000, DEFAULT_VALUES_MAX_TAGS),
+        // publish tag.changed only when value/quality really changed (opt-out)
+        eventsOnChange: parseBoolean(env.FUXA_REDIS_EVENTS_ON_CHANGE, true)
     };
 }
 
@@ -497,6 +566,8 @@ function create(options) {
     let latestValues = new Map();
     let dirtyValues = new Map();
     let valuesTimer = null;
+    // last *published* {value, quality} per device+tag (on-change filter)
+    let changeCache = new Map();
 
     function currentConfig() {
         const config = resolveConfig(settingsProvider(), env);
@@ -540,6 +611,9 @@ function create(options) {
         }
         if (options.valuesMaxTags !== undefined) {
             config.valuesMaxTags = clampInteger(options.valuesMaxTags, 1, 1000000, config.valuesMaxTags);
+        }
+        if (options.eventsOnChange !== undefined) {
+            config.eventsOnChange = parseBoolean(options.eventsOnChange, config.eventsOnChange);
         }
         return config;
     }
@@ -627,8 +701,12 @@ function create(options) {
      * Remember the latest value of one tag and mark it for the values key.
      * Bounded: when the map is full the oldest tag is dropped instead of growing
      * without limit on a project with many transient/unknown tag ids.
+     *
+     * `changed` (default true) follows the on-change filter: an unchanged value
+     * keeps the latest record for a forced rewrite but is not marked dirty, so
+     * the periodic values flush does not re-HSET a tag that did not move.
      */
-    function rememberValue(tagId, change) {
+    function rememberValue(tagId, change, changed) {
         if (!activeConfig || !activeConfig.valuesEnabled) {
             return;
         }
@@ -639,7 +717,9 @@ function create(options) {
             deviceId: change.deviceId
         };
         latestValues.set(tagId, record);
-        dirtyValues.set(tagId, record);
+        if (changed !== false) {
+            dirtyValues.set(tagId, record);
+        }
         const maxTags = activeConfig.valuesMaxTags;
         while (latestValues.size > maxTags) {
             const oldest = latestValues.keys().next();
@@ -649,6 +729,75 @@ function create(options) {
             latestValues.delete(oldest.value);
             dirtyValues.delete(oldest.value);
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Publish only on change
+    // -----------------------------------------------------------------
+
+    function changeCacheKey(deviceId, tagId) {
+        return String(deviceId) + '\u0000' + String(tagId);
+    }
+
+    /**
+     * Drop the remembered published values. Called on (re)connect, on runtime
+     * start and when the project tag/device set changes, so the first value of
+     * every tag after a reload is always published.
+     */
+    function resetChangeCache() {
+        changeCache = new Map();
+    }
+
+    /**
+     * True when the value or the quality differs from the last published one
+     * (or when the on-change filter is disabled). Never mutates the cache: the
+     * caller commits with `commitChange` only after the event was handed over,
+     * otherwise a Redis hiccup would swallow the value until it changes again.
+     */
+    function isChangeDifferent(deviceId, tagId, change) {
+        if (!activeConfig || activeConfig.eventsOnChange === false) {
+            return true;
+        }
+        const previous = changeCache.get(changeCacheKey(deviceId, tagId));
+        if (!previous) {
+            return true;
+        }
+        return !changeValuesEqual(previous.value, change.value) ||
+            !sameQuality(previous.quality, change.quality);
+    }
+
+    function commitChange(deviceId, tagId, change) {
+        if (!activeConfig || activeConfig.eventsOnChange === false) {
+            return;
+        }
+        // latestValues defines the natural bound of the cache; the same cap
+        // keeps a project with transient/unknown tag ids from growing forever.
+        const maxEntries = activeConfig.valuesMaxTags || DEFAULT_VALUES_MAX_TAGS;
+        const key = changeCacheKey(deviceId, tagId);
+        changeCache.delete(key);
+        changeCache.set(key, { value: change.value, quality: change.quality });
+        while (changeCache.size > maxEntries) {
+            const oldest = changeCache.keys().next();
+            if (oldest.done) {
+                break;
+            }
+            changeCache.delete(oldest.value);
+        }
+    }
+
+    /**
+     * Payload of one `tag.changed` event: the change plus the additive `v: 1`
+     * field (unknown fields must be ignored by consumers).
+     */
+    function changePayload(change) {
+        return {
+            v: TAG_CHANGE_PAYLOAD_VERSION,
+            deviceId: change.deviceId,
+            tagId: change.tagId,
+            value: change.value,
+            timestamp: change.timestamp,
+            quality: change.quality
+        };
     }
 
     /**
@@ -690,7 +839,9 @@ function create(options) {
         const batchMax = activeConfig && activeConfig.batchMax ? activeConfig.batchMax : DEFAULT_BATCH_MAX;
         let published = false;
         for (let offset = 0; offset < changes.length; offset += batchMax) {
-            const slice = changes.slice(offset, offset + batchMax);
+            const slice = changes.slice(offset, offset + batchMax).map(function (change) {
+                return Object.assign({ v: TAG_CHANGE_PAYLOAD_VERSION }, change);
+            });
             if (publish('tag.changed.batch', { count: slice.length, changes: slice })) {
                 published = true;
             }
@@ -862,14 +1013,27 @@ function create(options) {
                     timestamp: tag.timestamp === undefined ? null : tag.timestamp,
                     quality: tag.quality === undefined ? null : tag.quality
                 };
-                // The values key always keeps the latest value, batched or not.
-                rememberValue(tagId, change);
+                // The values key always keeps the latest value, batched or not;
+                // only a real change marks it dirty (on-change filter).
+                const different = isChangeDifferent(event.id, tagId, change);
+                rememberValue(tagId, change, different);
+                if (!different) {
+                    continue;
+                }
                 if (batching) {
                     enqueueChange(change);
-                } else {
-                    publish('tag.changed', change);
+                    commitChange(event.id, tagId, change);
+                } else if (publish('tag.changed', changePayload(change))) {
+                    // commit only once the event was handed to Redis: if the
+                    // client is not ready the value is retried on the next scan
+                    commitChange(event.id, tagId, change);
                 }
             }
+        },
+        'project-tags:changed': function () {
+            // the project tag/device set was reloaded: republish every first
+            // value instead of diffing against a catalog that no longer applies
+            resetChangeCache();
         },
         'device-status:changed': function (event) {
             if (!event || event.id === undefined || event.id === null) {
@@ -997,6 +1161,9 @@ function create(options) {
                     // Rewrite the values map after a (re)connect: a Redis restart
                     // would otherwise lose the snapshot until every tag changes
                     // again. Nothing is written when no tag was seen yet.
+                    // The change cache is dropped as well, so the first value of
+                    // every tag after the reconnect is published again.
+                    resetChangeCache();
                     flushValues({ force: true });
                     notifyReady();
                 });
@@ -1007,12 +1174,17 @@ function create(options) {
                 });
             }
             startValuesTimer();
+            // fresh start: no value was published by this process yet
+            resetChangeCache();
             started = true;
             logInfo('publishing runtime events to stream ' + config.stream +
                 (config.maxlen ? ' (maxlen ~ ' + config.maxlen + ')' : '') +
                 (config.batchEnabled
                     ? ' (batching tag.changed every ' + config.batchWindowMs + 'ms, max ' + config.batchMax + ')'
                     : '') +
+                (config.eventsOnChange === false
+                    ? ' (publishing every tag scan: events-on-change disabled)'
+                    : ' (tag.changed only on value/quality change)') +
                 (config.valuesEnabled
                     ? ' (values key ' + config.valuesKey + ' as ' + config.valuesKeyType +
                         ' every ' + config.valuesFlushMs + 'ms)'
@@ -1043,6 +1215,7 @@ function create(options) {
         clearBatchTimer();
         stopValuesTimer();
         clearValues();
+        resetChangeCache();
         return cleanupClient();
     }
 
@@ -1073,6 +1246,20 @@ function create(options) {
             });
             return out;
         },
+        /**
+         * Drop the last published value/quality of every tag, so the next scan
+         * of each tag is published even when it did not change.
+         */
+        resetChangeCache: resetChangeCache,
+        /** Snapshot of the on-change filter cache (device+tag -> {value,quality}). */
+        getChangeCache: function () {
+            const out = {};
+            changeCache.forEach(function (record, key) {
+                out[key] = { value: record.value, quality: record.quality };
+            });
+            return out;
+        },
+        get eventsOnChange() { return !!(activeConfig && activeConfig.eventsOnChange !== false); },
         /**
          * Register a callback fired every time the Redis connection is (re)ready.
          * Used by the tag catalog to republish its snapshot after a reconnect.

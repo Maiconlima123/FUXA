@@ -97,6 +97,7 @@ describe('runtime redis bridge', function () {
         assert.equal(typeof first.eventId, 'string');
         assert.equal(new Date(first.ts).toISOString(), first.ts);
         assert.deepEqual(first.payload, {
+            v: 1,
             deviceId: 'dev1',
             tagId: 'tag1',
             value: 10,
@@ -104,6 +105,7 @@ describe('runtime redis bridge', function () {
             quality: 'good'
         });
         assert.deepEqual(events[1].payload, {
+            v: 1,
             deviceId: 'dev1',
             tagId: 'tag2',
             value: false,

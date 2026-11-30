@@ -5,7 +5,7 @@
  *
  *   maintenance / integrations  --XADD-->  stream:fuxa:commands
  *   FUXA runtime                --XREADGROUP-->  validates + writes the tag
- *   FUXA runtime                --XADD-->  stream:fuxa:events (command.result)
+ *   FUXA runtime                --XADD-->  stream:fuxa:commands (command.result)
  *
  * The channel is deliberately generic: it knows nothing about maintenance and
  * only executes a small, fixed set of safe commands. It never runs arbitrary
@@ -23,7 +23,7 @@
  *
  * Stream fields: `event` (JSON above) + `type` (same as envelope type).
  *
- * Result event (published to the events stream):
+ * Result event (published to the command stream by default):
  *   type: 'command.result'
  *   payload: {
  *     commandId, commandType, ok, tagId, requestedValue, value, status,
@@ -32,6 +32,15 @@
  *
  * `error` is `null` on success and `{ code, message }` on failure. `status` is
  * a stable machine readable string (see RESULT_STATUS below).
+ *
+ * Results travel on their own channel (`stream:fuxa:commands`), the same stream
+ * the commands arrive on, so a consumer that reads command results never
+ * competes with the high-frequency `tag.changed` event firehose. The result
+ * whose `payload.commandId` matches is the answer to the command:
+ *
+ *   maintenance --XADD--> stream:fuxa:commands   (type: tag.write)
+ *   FUXA        validates + writes the tag
+ *   FUXA        --XADD--> stream:fuxa:commands   (type: command.result)
  *
  * Configuration (environment, all optional):
  *   FUXA_REDIS_COMMAND_ENABLED      'true' to enable (default 'false')
@@ -42,15 +51,20 @@
  *   FUXA_REDIS_COMMAND_TIMEOUT_MS   write+read-back timeout (default 5000)
  *   FUXA_REDIS_COMMAND_BLOCK_MS     XREADGROUP block time (default 5000)
  *   FUXA_REDIS_COMMAND_SETTLE_MS    wait before read-back (default 0)
- *   FUXA_REDIS_COMMAND_RESULT_STREAM result stream (default: events stream)
+ *   FUXA_COMMAND_RESULTS_STREAM     result stream; empty/absent = the command
+ *                                   stream (default 'stream:fuxa:commands')
+ *   FUXA_COMMAND_RESULTS_ALSO_EVENTS 'true' publishes the result also on the
+ *                                   event stream, for a consumer that was not
+ *                                   updated yet (default 'false')
+ *   FUXA_REDIS_COMMAND_RESULT_STREAM legacy alias for FUXA_COMMAND_RESULTS_STREAM
  *   FUXA_REDIS_COMMAND_TAG_ALLOWLIST comma separated tag ids (optional)
  *   FUXA_REDIS_COMMAND_DEDUPE_SIZE  remembered command ids (default 1000)
  *   FUXA_REDIS_COMMAND_DEDUPE_TTL_MS dedupe retention (default 24h)
  *
  * Redis URL/credentials are the same as the event bridge (persisted editor
- * settings > FUXA_REDIS_URL > redis://127.0.0.1:6379/0). The result stream
- * defaults to the event stream resolved by `runtime.redisBridge`, so a single
- * Redis configuration is enough.
+ * settings > FUXA_REDIS_URL > redis://127.0.0.1:6379/0). The result format is
+ * unchanged (`ok`, `value`, `error`, `code`, `timestamp`); only the destination
+ * moved.
  *
  * Safety:
  *  - disabled by default;
@@ -83,6 +97,9 @@ const ERROR_LOG_THROTTLE_MS = 30000;
 const LOG_TEXT_MAX = 200;
 
 const SUPPORTED_COMMANDS = ['tag.write'];
+// A result published by this bridge on the command stream is a reply, never a
+// command: it must be acknowledged and ignored (see handleStreamEntry).
+const RESULT_EVENT_TYPE = 'command.result';
 
 const RESULT_STATUS = {
     OK: 'ok',
@@ -205,11 +222,24 @@ function buildResultEvent(result) {
     return {
         version: 1,
         eventId: generateId(),
-        type: 'command.result',
+        type: RESULT_EVENT_TYPE,
         ts: new Date().toISOString(),
         source: 'fuxa',
         payload: result
     };
+}
+
+/**
+ * True when a stream entry is a result published by a FUXA runtime (or by this
+ * bridge itself) instead of a command. Results share the command stream, so the
+ * consumer must skip them: executing one would answer with another result, in
+ * an endless loop.
+ */
+function isResultEntry(command, rawFields) {
+    if (command && typeof command === 'object' && String(command.type) === RESULT_EVENT_TYPE) {
+        return true;
+    }
+    return !!(rawFields && String(rawFields.type) === RESULT_EVENT_TYPE);
 }
 
 function withTimeout(promise, timeoutMs, message) {
@@ -285,12 +315,22 @@ function resolveCommandConfig(options, env) {
     env = env || process.env;
 
     const base = redisBridge.resolveConfig(options.settings, env);
+    const commandStream = isFilled(env.FUXA_REDIS_COMMAND_STREAM)
+        ? String(env.FUXA_REDIS_COMMAND_STREAM).trim()
+        : DEFAULT_COMMAND_STREAM;
+    // Result destination: dedicated flag first, then the legacy alias, then the
+    // command stream (the consumer reads commands and results from the same
+    // stream, so results no longer compete with the tag.changed firehose).
+    let resultStream = commandStream;
+    if (isFilled(env.FUXA_COMMAND_RESULTS_STREAM)) {
+        resultStream = String(env.FUXA_COMMAND_RESULTS_STREAM).trim();
+    } else if (isFilled(env.FUXA_REDIS_COMMAND_RESULT_STREAM)) {
+        resultStream = String(env.FUXA_REDIS_COMMAND_RESULT_STREAM).trim();
+    }
     const config = {
         enabled: redisBridge.parseBoolean(env.FUXA_REDIS_COMMAND_ENABLED, false),
         url: base.url,
-        commandStream: isFilled(env.FUXA_REDIS_COMMAND_STREAM)
-            ? String(env.FUXA_REDIS_COMMAND_STREAM).trim()
-            : DEFAULT_COMMAND_STREAM,
+        commandStream: commandStream,
         group: isFilled(env.FUXA_REDIS_COMMAND_GROUP)
             ? String(env.FUXA_REDIS_COMMAND_GROUP).trim()
             : DEFAULT_GROUP,
@@ -301,9 +341,11 @@ function resolveCommandConfig(options, env) {
         timeoutMs: parsePositiveInt(env.FUXA_REDIS_COMMAND_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
         blockMs: parsePositiveInt(env.FUXA_REDIS_COMMAND_BLOCK_MS, DEFAULT_BLOCK_MS),
         settleMs: parseNonNegativeInt(env.FUXA_REDIS_COMMAND_SETTLE_MS, 0),
-        resultStream: isFilled(env.FUXA_REDIS_COMMAND_RESULT_STREAM)
-            ? String(env.FUXA_REDIS_COMMAND_RESULT_STREAM).trim()
-            : base.stream,
+        resultStream: resultStream,
+        // compatibility: also publish on the event stream while a consumer is
+        // still reading command results there (default off).
+        resultAlsoEvents: redisBridge.parseBoolean(env.FUXA_COMMAND_RESULTS_ALSO_EVENTS, false),
+        eventStream: base.stream,
         resultMaxlen: base.maxlen,
         allowlist: parseAllowlist(env.FUXA_REDIS_COMMAND_TAG_ALLOWLIST),
         dedupeSize: parsePositiveInt(env.FUXA_REDIS_COMMAND_DEDUPE_SIZE, DEFAULT_DEDUPE_SIZE),
@@ -341,6 +383,12 @@ function resolveCommandConfig(options, env) {
     }
     if (isFilled(options.resultStream)) {
         config.resultStream = String(options.resultStream).trim();
+    }
+    if (options.resultAlsoEvents !== undefined) {
+        config.resultAlsoEvents = redisBridge.parseBoolean(options.resultAlsoEvents, config.resultAlsoEvents);
+    }
+    if (isFilled(options.eventStream)) {
+        config.eventStream = String(options.eventStream).trim();
     }
     if (options.resultMaxlen !== undefined) {
         config.resultMaxlen = parsePositiveInt(options.resultMaxlen, config.resultMaxlen);
@@ -484,8 +532,8 @@ function valuesEqual(expected, actual) {
  * @param {object|function} [options.devices] devices manager (or provider)
  * @param {function} [options.createClient] client factory, for tests
  * @param {object} [options] config overrides: enabled, url, commandStream, group,
- *   consumer, startId, timeoutMs, blockMs, settleMs, resultStream, resultMaxlen,
- *   allowlist, dedupeSize, dedupeTtlMs
+ *   consumer, startId, timeoutMs, blockMs, settleMs, resultStream,
+ *   resultAlsoEvents, eventStream, resultMaxlen, allowlist, dedupeSize, dedupeTtlMs
  * @returns bridge with start(), stop(), handleStreamEntry() and helpers
  */
 function create(options) {
@@ -538,6 +586,8 @@ function create(options) {
             blockMs: options.blockMs,
             settleMs: options.settleMs,
             resultStream: options.resultStream,
+            resultAlsoEvents: options.resultAlsoEvents,
+            eventStream: options.eventStream,
             resultMaxlen: options.resultMaxlen,
             allowlist: options.allowlist,
             dedupeSize: options.dedupeSize,
@@ -630,6 +680,14 @@ function create(options) {
     // Results
     // ---------------------------------------------------------------------
 
+    /**
+     * Append one `command.result` event to the result stream (the command
+     * stream by default) and, when `resultAlsoEvents` is on, to the event
+     * stream as well. A second, independent envelope is built for the event
+     * stream so each stream entry keeps its own eventId.
+     *
+     * @returns {boolean} true when the result was handed to at least one stream
+     */
     function publishResult(result) {
         try {
             const current = client;
@@ -639,24 +697,35 @@ function create(options) {
             if (current.status && current.status !== 'ready') {
                 return false;
             }
-            const message = JSON.stringify(buildResultEvent(result));
-            let pending;
-            if (activeConfig.resultMaxlen) {
-                pending = current.xadd(activeConfig.resultStream, 'MAXLEN', '~', activeConfig.resultMaxlen,
-                    '*', 'event', message, 'type', 'command.result');
-            } else {
-                pending = current.xadd(activeConfig.resultStream, '*', 'event', message, 'type', 'command.result');
+            const published = xaddResult(current, activeConfig.resultStream, result);
+            // Backward compatibility: a consumer that was not updated yet still
+            // reads results from the event stream.
+            if (activeConfig.resultAlsoEvents && activeConfig.eventStream &&
+                activeConfig.eventStream !== activeConfig.resultStream) {
+                xaddResult(current, activeConfig.eventStream, result);
             }
-            if (pending && typeof pending.catch === 'function') {
-                pending.catch(function (err) {
-                    logError('failed to publish command result', err);
-                });
-            }
-            return true;
+            return published;
         } catch (err) {
             logError('failed to publish command result', err);
             return false;
         }
+    }
+
+    function xaddResult(current, stream, result) {
+        const message = JSON.stringify(buildResultEvent(result));
+        let pending;
+        if (activeConfig.resultMaxlen) {
+            pending = current.xadd(stream, 'MAXLEN', '~', activeConfig.resultMaxlen,
+                '*', 'event', message, 'type', RESULT_EVENT_TYPE);
+        } else {
+            pending = current.xadd(stream, '*', 'event', message, 'type', RESULT_EVENT_TYPE);
+        }
+        if (pending && typeof pending.catch === 'function') {
+            pending.catch(function (err) {
+                logError('failed to publish command result', err);
+            });
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------------
@@ -936,6 +1005,14 @@ function create(options) {
                 'event field is not valid JSON');
         }
 
+        // Results share the command stream: skip our own replies (ack only) so
+        // they are never executed nor answered with a result-of-a-result.
+        if (isResultEntry(command, raw)) {
+            logInfo('ignoring command.result entry ' + entryId + ' on ' + activeConfig.commandStream);
+            await ackEntry(entryId);
+            return null;
+        }
+
         if (!result) {
             const commandId = (command && isFilled(command.commandId)) ? String(command.commandId) : null;
             const cached = getProcessed(commandId);
@@ -1106,6 +1183,11 @@ function create(options) {
 
             logInfo('consuming commands from ' + config.commandStream + ' (group ' +
                 config.group + ', consumer ' + config.consumer + ')');
+            logInfo('publishing command results to ' + config.resultStream +
+                (config.resultAlsoEvents && config.eventStream &&
+                    config.eventStream !== config.resultStream
+                    ? ' and ' + config.eventStream + ' (legacy consumer compatibility)'
+                    : ''));
             return true;
         } catch (err) {
             logError('failed to start', err);
@@ -1180,6 +1262,9 @@ function create(options) {
         isGroupReady: function () { return groupReady; },
         get client() { return client; },
         get stream() { return activeConfig ? activeConfig.commandStream : undefined; },
+        get resultStream() { return activeConfig ? activeConfig.resultStream : undefined; },
+        get eventStream() { return activeConfig ? activeConfig.eventStream : undefined; },
+        get resultAlsoEvents() { return !!(activeConfig && activeConfig.resultAlsoEvents); },
         get group() { return activeConfig ? activeConfig.group : undefined; },
         get consumer() { return activeConfig ? activeConfig.consumer : undefined; }
     };
@@ -1196,9 +1281,11 @@ module.exports = {
     resolveCommandConfig: resolveCommandConfig,
     normalizeTagValue: normalizeTagValue,
     findProjectTag: findProjectTag,
+    isResultEntry: isResultEntry,
     sanitizeText: sanitizeText,
     buildResultEvent: buildResultEvent,
     RESULT_STATUS: RESULT_STATUS,
+    RESULT_EVENT_TYPE: RESULT_EVENT_TYPE,
     SUPPORTED_COMMANDS: SUPPORTED_COMMANDS,
     DEFAULT_COMMAND_STREAM: DEFAULT_COMMAND_STREAM,
     DEFAULT_GROUP: DEFAULT_GROUP,
