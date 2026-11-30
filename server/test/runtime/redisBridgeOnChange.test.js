@@ -145,7 +145,8 @@ describe('runtime redis bridge publish only on change', function () {
             ['good', 'bad', 'good']);
 
         assert.equal(ctx.bridge.flushValues(), true);
-        assert.equal(ctx.client.hsetCalls.length, 1);
+        // one rewrite for the first scan + one for the dirty quality change
+        assert.equal(ctx.client.hsetCalls.length, 2);
         assert.equal(writtenHash(ctx.client).tag1.quality, 'good');
     });
 
@@ -191,8 +192,9 @@ describe('runtime redis bridge publish only on change', function () {
         assert.equal(ctx.client.xaddCalls.length, 1);
 
         ctx.events.emit('project-tags:changed', { deviceId: 'dev1', change: 'SetDevice' });
-        // the reload also rewrites the values key (full load, no diffing)
-        assert.equal(ctx.client.hsetCalls.length, 1);
+        // the reload also rewrites the values key (full load, no diffing);
+        // the first scan already wrote it once, the reload adds the second
+        assert.equal(ctx.client.hsetCalls.length, 2);
         assert.equal(writtenHash(ctx.client).tag1.value, 10);
 
         emitValue(ctx, 'dev1', 'tag1', 10, 'good', 3000);

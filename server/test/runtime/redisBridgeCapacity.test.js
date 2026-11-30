@@ -265,10 +265,12 @@ describe('runtime redis bridge capacity', function () {
                 id: 'dev2',
                 values: { tag1: { value: 11, timestamp: 1700000002000, quality: 'good' } }
             });
-            assert.equal(ctx.client.hsetCalls.length, 0, 'values are flushed on the interval, not per change');
+            // the first scan of every device rewrites the values key right away,
+            // so a stable tag is visible without waiting for the interval
+            assert.equal(ctx.client.hsetCalls.length, 2, 'one full rewrite per device first scan');
 
             assert.equal(ctx.bridge.flushValues(), true);
-            assert.equal(ctx.client.hsetCalls.length, 1);
+            assert.equal(ctx.client.hsetCalls.length, 2, 'nothing changed: no extra HSET');
 
             const written = writtenHash(ctx.client);
             assert.equal(written.key, 'fuxa:catalog:values');
@@ -278,7 +280,7 @@ describe('runtime redis bridge capacity', function () {
             });
             // nothing dirty: a second flush is a no-op
             assert.equal(ctx.bridge.flushValues(), true);
-            assert.equal(ctx.client.hsetCalls.length, 1);
+            assert.equal(ctx.client.hsetCalls.length, 2);
         });
 
         it('flushes values on the interval', async function () {
