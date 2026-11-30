@@ -191,6 +191,10 @@ describe('runtime redis bridge publish only on change', function () {
         assert.equal(ctx.client.xaddCalls.length, 1);
 
         ctx.events.emit('project-tags:changed', { deviceId: 'dev1', change: 'SetDevice' });
+        // the reload also rewrites the values key (full load, no diffing)
+        assert.equal(ctx.client.hsetCalls.length, 1);
+        assert.equal(writtenHash(ctx.client).tag1.value, 10);
+
         emitValue(ctx, 'dev1', 'tag1', 10, 'good', 3000);
 
         const events = publishedEvents(ctx.client);

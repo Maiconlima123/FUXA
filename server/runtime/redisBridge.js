@@ -1033,7 +1033,9 @@ function create(options) {
         'project-tags:changed': function () {
             // the project tag/device set was reloaded: republish every first
             // value instead of diffing against a catalog that no longer applies
+            // and rewrite the values key so the reload is complete right away.
             resetChangeCache();
+            flushValues({ force: true });
         },
         'device-status:changed': function (event) {
             if (!event || event.id === undefined || event.id === null) {
