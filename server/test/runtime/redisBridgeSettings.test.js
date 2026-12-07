@@ -59,7 +59,27 @@ describe('runtime redis bridge settings', function () {
             assert.equal(config.maxlen, 5000);
         });
 
-        it('prefers a persisted explicit disable flag over the environment', function () {
+        it('prefixes all published keys with the publication route', function () {
+        const config = redisBridge.resolveConfig({ publishRoute: 'empresa-2' }, {});
+        assert.equal(config.publishRoute, 'empresa-2');
+        assert.equal(config.stream, 'empresa-2:stream:fuxa:events');
+        assert.equal(config.catalogKey, 'empresa-2:fuxa:catalog:tags');
+        assert.equal(config.valuesKey, 'empresa-2:fuxa:catalog:values');
+        assert.equal(config.commandStream, 'empresa-2:stream:fuxa:commands');
+    });
+
+    it('normalizes a trailing colon and keeps legacy keys when the route is empty', function () {
+        const normalized = redisBridge.resolveConfig({ publishRoute: 'empresa-2:' }, {});
+        assert.equal(normalized.stream, 'empresa-2:stream:fuxa:events');
+        const legacy = redisBridge.resolveConfig({}, {});
+        assert.equal(legacy.publishRoute, '');
+        assert.equal(legacy.stream, redisBridge.DEFAULT_STREAM);
+        assert.equal(legacy.catalogKey, 'fuxa:catalog:tags');
+        assert.equal(legacy.valuesKey, redisBridge.DEFAULT_VALUES_KEY);
+        assert.equal(legacy.commandStream, 'stream:fuxa:commands');
+    });
+
+    it('prefers a persisted explicit disable flag over the environment', function () {
             const config = redisBridge.resolveConfig({ enabled: false }, { FUXA_REDIS_ENABLED: 'true' });
             assert.equal(config.enabled, false);
         });
@@ -203,7 +223,15 @@ describe('runtime redis bridge settings', function () {
             assert.equal(merged.password, 'new-secret');
         });
 
-        it('accepts valid settings', function () {
+        it('rejects an invalid publication route', function () {
+        assert.deepEqual(
+            redisBridge.validateSettings({ publishRoute: 'rota com espaço' }),
+            ['publication route must use letters, numbers, dot, hyphen, underscore or colon']
+        );
+        assert.deepEqual(redisBridge.validateSettings({ publishRoute: 'empresa-2' }), []);
+    });
+
+    it('accepts valid settings', function () {
             assert.deepEqual(redisBridge.validateSettings({
                 enabled: true,
                 host: 'redis.internal',

@@ -60,6 +60,8 @@ export class RedisBridgeSettings {
     tls = false;
     /** Database index */
     db = 0;
+    /** Optional publication route prefix for all Redis keys */
+    publishRoute = '';
     /** Redis stream key */
     stream = 'stream:fuxa:events';
     /** Approximate maximum stream length (0 = unlimited) */
@@ -80,6 +82,7 @@ export class RedisBridgeSettings {
             if (settings.password !== undefined) { this.password = settings.password; }
             if (settings.tls !== undefined) { this.tls = !!settings.tls; }
             if (settings.db !== undefined) { this.db = Number(settings.db); }
+            if (settings.publishRoute !== undefined) { this.publishRoute = settings.publishRoute; }
             if (settings.stream !== undefined) { this.stream = settings.stream; }
             if (settings.maxlen !== undefined) { this.maxlen = Number(settings.maxlen); }
             if (settings.url !== undefined) { this.url = settings.url; }
@@ -97,6 +100,7 @@ export class RedisBridgeSettings {
             this.password === other.password &&
             this.tls === other.tls &&
             Number(this.db) === Number(other.db) &&
+            this.publishRoute === other.publishRoute &&
             this.stream === other.stream &&
             Number(this.maxlen) === Number(other.maxlen) &&
             this.url === other.url;

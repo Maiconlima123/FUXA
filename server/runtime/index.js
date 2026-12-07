@@ -143,6 +143,9 @@ function init(_io, _api, _settings, _log, eventsMain) {
         events: events,
         logger: logger,
         bridge: function () { return redisBridgeMgr; },
+        // Resolve the catalog key from the bridge on every write so the
+        // publication route configured in the editor is honored at runtime.
+        catalogKey: function () { return redisBridgeMgr.catalogKey; },
         getDevices: function () { return project.getDevices(); }
     });
 

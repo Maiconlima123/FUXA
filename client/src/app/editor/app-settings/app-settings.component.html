@@ -297,6 +297,11 @@
                                 <input numberOnly [(ngModel)]="settings.redisBridge.db" placeholder="0" type="text">
                             </div>
                             <div class="my-form-field block mt15 system-input">
+                                <span>{{'dlg.app-settings-redis-publish-route' | translate}}</span>
+                                <input [(ngModel)]="settings.redisBridge.publishRoute" placeholder="empresa-2" type="text">
+                                <div class="redis-field-hint">{{'dlg.app-settings-redis-publish-route-hint' | translate}}</div>
+                            </div>
+                            <div class="my-form-field block mt15 system-input">
                                 <span>{{'dlg.app-settings-redis-stream' | translate}}</span>
                                 <input [(ngModel)]="settings.redisBridge.stream" placeholder="stream:fuxa:events" type="text">
                             </div>

@@ -2203,6 +2203,8 @@
     "dlg.app-settings-redis-password-saved": "A senha armazenada é mantida quando este campo está vazio.",
     "dlg.app-settings-redis-tls": "TLS",
     "dlg.app-settings-redis-db": "Banco de dados",
+    "dlg.app-settings-redis-publish-route": "Rota de publicação",
+    "dlg.app-settings-redis-publish-route-hint": "Namespace opcional para todas as chaves Redis do FUXA (ex.: empresa-2). Deixe vazio para usar as chaves legadas.",
     "dlg.app-settings-redis-stream": "Stream",
     "dlg.app-settings-redis-maxlen": "Tamanho máximo",
     "dlg.app-settings-redis-maxlen-hint": "Limite aproximado do stream (0 = ilimitado).",

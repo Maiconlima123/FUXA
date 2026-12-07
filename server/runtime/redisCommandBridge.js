@@ -315,17 +315,24 @@ function resolveCommandConfig(options, env) {
     env = env || process.env;
 
     const base = redisBridge.resolveConfig(options.settings, env);
-    const commandStream = isFilled(env.FUXA_REDIS_COMMAND_STREAM)
-        ? String(env.FUXA_REDIS_COMMAND_STREAM).trim()
-        : DEFAULT_COMMAND_STREAM;
+    // The event bridge already resolved the publication route and prefixed the
+    // command stream. Keep it as the base so a configured route also isolates
+    // commands; env/defaults remain the fallback for legacy callers/tests.
+    const commandStream = isFilled(base.commandStream)
+        ? base.commandStream
+        : (isFilled(env.FUXA_REDIS_COMMAND_STREAM)
+            ? String(env.FUXA_REDIS_COMMAND_STREAM).trim()
+            : DEFAULT_COMMAND_STREAM);
     // Result destination: dedicated flag first, then the legacy alias, then the
     // command stream (the consumer reads commands and results from the same
     // stream, so results no longer compete with the tag.changed firehose).
     let resultStream = commandStream;
     if (isFilled(env.FUXA_COMMAND_RESULTS_STREAM)) {
-        resultStream = String(env.FUXA_COMMAND_RESULTS_STREAM).trim();
+        resultStream = redisBridge.applyPublishRoute(base.publishRoute,
+            String(env.FUXA_COMMAND_RESULTS_STREAM).trim());
     } else if (isFilled(env.FUXA_REDIS_COMMAND_RESULT_STREAM)) {
-        resultStream = String(env.FUXA_REDIS_COMMAND_RESULT_STREAM).trim();
+        resultStream = redisBridge.applyPublishRoute(base.publishRoute,
+            String(env.FUXA_REDIS_COMMAND_RESULT_STREAM).trim());
     }
     const config = {
         enabled: redisBridge.parseBoolean(env.FUXA_REDIS_COMMAND_ENABLED, false),

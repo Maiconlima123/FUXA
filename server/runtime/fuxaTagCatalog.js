@@ -297,12 +297,20 @@ function create(options) {
         ? Number(options.debounceMs)
         : DEFAULT_DEBOUNCE_MS;
 
-    // Durable tag catalog key (source of truth for metadata).
-    const catalogKey = isFilled(options.catalogKey)
-        ? String(options.catalogKey).trim()
+    // Durable tag catalog key (source of truth for metadata). A function keeps
+    // the key in sync with the Redis bridge publication route at runtime.
+    const catalogKeyOption = options.catalogKey;
+    const fixedCatalogKey = (isFilled(catalogKeyOption) && typeof catalogKeyOption !== 'function')
+        ? String(catalogKeyOption).trim()
         : (isFilled(process.env.FUXA_REDIS_CATALOG_KEY)
             ? String(process.env.FUXA_REDIS_CATALOG_KEY).trim()
             : CATALOG_KEY);
+    const getCatalogKey = typeof catalogKeyOption === 'function'
+        ? function () {
+            const value = catalogKeyOption();
+            return isFilled(value) ? String(value).trim() : fixedCatalogKey;
+        }
+        : function () { return fixedCatalogKey; };
     // Periodic refresh: a full snapshot event for ~10k tags is a large XADD, so
     // the default dropped from 1 min to 5 min and can be lowered/disabled with
     // FUXA_REDIS_SNAPSHOT_INTERVAL_MS (0 disables the periodic tick).
@@ -402,7 +410,7 @@ function create(options) {
                 count: tags.length,
                 tags: tags
             });
-            const result = client.set(catalogKey, body);
+            const result = client.set(getCatalogKey(), body);
             if (result && typeof result.catch === 'function') {
                 result.catch(function (err) {
                     logError('failed to persist catalog key', err);
@@ -677,7 +685,7 @@ function create(options) {
         getSnapshot: getSnapshot,
         normalizeTag: normalizeTag,
         // resolved configuration, exposed for diagnostics and tests
-        catalogKey: catalogKey,
+        get catalogKey() { return getCatalogKey(); },
         snapshotIntervalMs: snapshotIntervalMs,
         snapshotKeyOnly: snapshotKeyOnly
     };

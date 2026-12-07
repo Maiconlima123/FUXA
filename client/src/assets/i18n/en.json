@@ -2234,6 +2234,8 @@
     "dlg.app-settings-redis-password-saved": "The stored password is kept when this field is empty.",
     "dlg.app-settings-redis-tls": "TLS",
     "dlg.app-settings-redis-db": "Database",
+    "dlg.app-settings-redis-publish-route": "Publication route",
+    "dlg.app-settings-redis-publish-route-hint": "Optional namespace for all FUXA Redis keys (e.g. empresa-2). Leave empty for the legacy keys.",
     "dlg.app-settings-redis-stream": "Stream",
     "dlg.app-settings-redis-maxlen": "Max length",
     "dlg.app-settings-redis-maxlen-hint": "Approximate stream cap (0 = unlimited).",

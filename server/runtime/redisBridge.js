@@ -112,6 +112,8 @@ const DEFAULT_BATCH_MAX = 1000;
 const MAX_BATCH_MAX = 100000;
 
 const DEFAULT_VALUES_KEY = 'fuxa:catalog:values';
+const DEFAULT_CATALOG_KEY = 'fuxa:catalog:tags';
+const DEFAULT_COMMAND_STREAM = 'stream:fuxa:commands';
 const DEFAULT_VALUES_FLUSH_MS = 1000;
 const MIN_VALUES_FLUSH_MS = 100;
 const MAX_VALUES_FLUSH_MS = 60000;
@@ -136,6 +138,37 @@ const TAG_CHANGE_PAYLOAD_VERSION = 1;
 
 function isFilled(value) {
     return value !== undefined && value !== null && value !== '';
+}
+
+const PUBLISH_ROUTE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+/**
+ * Publication route: optional namespace prepended to every Redis key written
+ * by this FUXA instance. It is intentionally independent from the database:
+ * the same route may live in different databases, and one database may host
+ * several routes. An empty route keeps the historical, unprefixed keys.
+ */
+function normalizePublishRoute(value) {
+    if (!isFilled(value)) {
+        return '';
+    }
+    const text = String(value).trim().replace(/[:._-]+$/, '');
+    if (!text || !PUBLISH_ROUTE_PATTERN.test(text)) {
+        return null;
+    }
+    return text;
+}
+
+function applyPublishRoute(route, key) {
+    if (!isFilled(key)) {
+        return key;
+    }
+    const normalized = normalizePublishRoute(route);
+    if (!normalized) {
+        return String(key);
+    }
+    const prefix = `${normalized}:`;
+    return String(key).startsWith(prefix) ? String(key) : `${prefix}${key}`;
 }
 
 function parseBoolean(value, fallback) {
@@ -313,6 +346,12 @@ function normalizeSettings(raw) {
     if (isFilled(input.db)) {
         out.db = Number.parseInt(input.db, 10);
     }
+    if (isFilled(input.publishRoute)) {
+        const publishRoute = normalizePublishRoute(input.publishRoute);
+        if (publishRoute) {
+            out.publishRoute = publishRoute;
+        }
+    }
     if (isFilled(input.stream)) {
         out.stream = String(input.stream).trim();
     }
@@ -332,6 +371,9 @@ function normalizeSettings(raw) {
 function validateSettings(raw) {
     const input = (raw && typeof raw === 'object') ? raw : {};
     const errors = [];
+    if (isFilled(input.publishRoute) && normalizePublishRoute(input.publishRoute) === null) {
+        errors.push('publication route must use letters, numbers, dot, hyphen, underscore or colon');
+    }
     if (isFilled(input.port)) {
         const port = Number(input.port);
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -450,8 +492,22 @@ function resolveConfig(settings, env) {
     const enabled = persisted.enabled !== undefined
         ? persisted.enabled
         : parseBoolean(env.FUXA_REDIS_ENABLED, false);
+    const publishRoute = persisted.publishRoute
+        || (isFilled(env.FUXA_REDIS_PUBLISH_ROUTE)
+            ? normalizePublishRoute(env.FUXA_REDIS_PUBLISH_ROUTE)
+            : '')
+        || '';
     const stream = persisted.stream
         || (isFilled(env.FUXA_REDIS_STREAM) ? String(env.FUXA_REDIS_STREAM).trim() : DEFAULT_STREAM);
+    const valuesKey = isFilled(env.FUXA_REDIS_VALUES_KEY)
+        ? String(env.FUXA_REDIS_VALUES_KEY).trim()
+        : DEFAULT_VALUES_KEY;
+    const catalogKey = isFilled(env.FUXA_REDIS_CATALOG_KEY)
+        ? String(env.FUXA_REDIS_CATALOG_KEY).trim()
+        : DEFAULT_CATALOG_KEY;
+    const commandStream = isFilled(env.FUXA_REDIS_COMMAND_STREAM)
+        ? String(env.FUXA_REDIS_COMMAND_STREAM).trim()
+        : DEFAULT_COMMAND_STREAM;
     const maxlen = persisted.maxlen !== undefined
         ? parseMaxlen(persisted.maxlen)
         : parseMaxlen(env.FUXA_REDIS_MAXLEN);
@@ -468,7 +524,10 @@ function resolveConfig(settings, env) {
     return {
         enabled: enabled,
         url: url,
-        stream: stream,
+        publishRoute: publishRoute,
+        stream: applyPublishRoute(publishRoute, stream),
+        catalogKey: applyPublishRoute(publishRoute, catalogKey),
+        commandStream: applyPublishRoute(publishRoute, commandStream),
         maxlen: maxlen,
         source: DEFAULT_SOURCE,
         // capacity options: env only (not persisted in the editor settings yet)
@@ -477,9 +536,7 @@ function resolveConfig(settings, env) {
             MIN_BATCH_WINDOW_MS, MAX_BATCH_WINDOW_MS, DEFAULT_BATCH_WINDOW_MS),
         batchMax: clampInteger(env.FUXA_REDIS_BATCH_MAX, 1, MAX_BATCH_MAX, DEFAULT_BATCH_MAX),
         valuesEnabled: parseBoolean(env.FUXA_REDIS_VALUES_ENABLED, true),
-        valuesKey: isFilled(env.FUXA_REDIS_VALUES_KEY)
-            ? String(env.FUXA_REDIS_VALUES_KEY).trim()
-            : DEFAULT_VALUES_KEY,
+        valuesKey: applyPublishRoute(publishRoute, valuesKey),
         valuesKeyType: parseValuesKeyType(env.FUXA_REDIS_VALUES_KEY_TYPE),
         valuesFlushMs: clampInteger(env.FUXA_REDIS_VALUES_FLUSH_MS,
             MIN_VALUES_FLUSH_MS, MAX_VALUES_FLUSH_MS, DEFAULT_VALUES_FLUSH_MS),
@@ -1630,6 +1687,9 @@ function create(options) {
         get batchEnabled() { return !!(activeConfig && activeConfig.batchEnabled); },
         get batchWindowMs() { return activeConfig ? activeConfig.batchWindowMs : undefined; },
         get batchMax() { return activeConfig ? activeConfig.batchMax : undefined; },
+        get publishRoute() { return activeConfig ? activeConfig.publishRoute : undefined; },
+        get catalogKey() { return activeConfig ? activeConfig.catalogKey : undefined; },
+        get commandStream() { return activeConfig ? activeConfig.commandStream : undefined; },
         get valuesKey() { return activeConfig ? activeConfig.valuesKey : undefined; },
         get valuesKeyType() { return activeConfig ? activeConfig.valuesKeyType : undefined; },
         get valuesFullFlushMs() { return activeConfig ? activeConfig.valuesFullFlushMs : undefined; },
@@ -1649,6 +1709,8 @@ module.exports = {
     redactUrl: redactUrl,
     buildRedisUrl: buildRedisUrl,
     resolveConfig: resolveConfig,
+    normalizePublishRoute: normalizePublishRoute,
+    applyPublishRoute: applyPublishRoute,
     testConnection: testConnection,
     sanitizeError: sanitizeError,
     DEFAULT_URL: DEFAULT_URL,
@@ -1657,5 +1719,7 @@ module.exports = {
     DEFAULT_VALUES_FULL_FLUSH_MS: DEFAULT_VALUES_FULL_FLUSH_MS,
     DEFAULT_VALUES_FIRST_FLUSH_MS: DEFAULT_VALUES_FIRST_FLUSH_MS,
     DEFAULT_VALUES_FLUSH_MS: DEFAULT_VALUES_FLUSH_MS,
-    DEFAULT_VALUES_KEY: DEFAULT_VALUES_KEY
+    DEFAULT_VALUES_KEY: DEFAULT_VALUES_KEY,
+    DEFAULT_CATALOG_KEY: DEFAULT_CATALOG_KEY,
+    DEFAULT_COMMAND_STREAM: DEFAULT_COMMAND_STREAM
 };
