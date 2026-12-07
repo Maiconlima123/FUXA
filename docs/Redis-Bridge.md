@@ -14,13 +14,14 @@ Open **Settings > Redis** in the FUXA editor and configure:
 | TLS | Enables TLS for the Redis connection. |
 | Database | Redis database number (0-15 by default). |
 | Publication route | Optional namespace applied to every FUXA Redis key. |
-| Stream | Event stream name. Default: `stream:fuxa:events`. |
 | Max length | Optional stream trimming limit (0 keeps the current behavior). |
 | URL | Optional full `redis://` or `rediss://` URL. |
 
 The publication route is the recommended way to run multiple FUXA installations against the same Redis server and the same database.
 
 ## Publication route
+
+> **Note:** The editor no longer exposes a separate Stream field. With a publication route set, the base event stream is fixed to `stream:fuxa:events`; a `stream` value persisted by older versions is ignored. An empty route still honors a legacy custom stream.
 
 A publication route is a logical namespace. It is not a Redis database and it is not a security boundary.
 

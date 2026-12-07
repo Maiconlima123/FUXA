@@ -68,6 +68,15 @@ describe('runtime redis bridge settings', function () {
         assert.equal(config.commandStream, 'empresa-2:stream:fuxa:commands');
     });
 
+    it('ignores a legacy persisted stream when a publication route is set', function () {
+        const config = redisBridge.resolveConfig({
+            publishRoute: 'empresa-principal',
+            stream: 'empresa1:stream:fuxa:',
+        }, {});
+        assert.equal(config.stream, 'empresa-principal:stream:fuxa:events');
+        assert.equal(config.catalogKey, 'empresa-principal:fuxa:catalog:tags');
+    });
+
     it('normalizes a trailing colon and keeps legacy keys when the route is empty', function () {
         const normalized = redisBridge.resolveConfig({ publishRoute: 'empresa-2:' }, {});
         assert.equal(normalized.stream, 'empresa-2:stream:fuxa:events');

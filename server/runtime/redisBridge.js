@@ -497,8 +497,13 @@ function resolveConfig(settings, env) {
             ? normalizePublishRoute(env.FUXA_REDIS_PUBLISH_ROUTE)
             : '')
         || '';
-    const stream = persisted.stream
-        || (isFilled(env.FUXA_REDIS_STREAM) ? String(env.FUXA_REDIS_STREAM).trim() : DEFAULT_STREAM);
+    const baseStream = isFilled(env.FUXA_REDIS_STREAM)
+        ? String(env.FUXA_REDIS_STREAM).trim()
+        : DEFAULT_STREAM;
+    // With a publication route, the base stream is fixed. A legacy persisted
+    // `stream` (often already prefixed) must not be reused, or the route would
+    // be applied twice.
+    const stream = publishRoute ? baseStream : (persisted.stream || baseStream);
     const valuesKey = isFilled(env.FUXA_REDIS_VALUES_KEY)
         ? String(env.FUXA_REDIS_VALUES_KEY).trim()
         : DEFAULT_VALUES_KEY;
