@@ -1,18 +1,19 @@
 /**
- * 'iothttp': driver HTTP(S) genérico para placas/dispositivos (ESP32, etc.).
+ * 'iothttp': generic HTTP(S) driver for boards and devices (ESP32, etc.).
  *
- * Leitura: agrupa por endpoint, extrai por JSON path, aceita corpo (POST /json).
- * Escrita: POST/PUT/PATCH/DELETE com payload json-key/json-template/raw/form.
- * Autenticação: none | bearer | basic | apiKey | login (token dinâmico/cookie).
+ * Read: requests are grouped per endpoint, values are extracted with a JSON path
+ * and an optional request body is sent (POST /json).
+ * Write: POST/PUT/PATCH/DELETE with a json-key/json-template/raw/form payload.
+ * Auth: none | bearer | basic | apiKey | login (dynamic token/cookie).
  *
  * Config (device.property):
  *   address/baseUrl, timeout, verifyTls, method, headers, query, readBody
  *   authMode: 'none'|'bearer'|'basic'|'apiKey'|'login'
- *   -- estático: authToken, authUser, authPass, authHeader, authQuery, authKey
- *   -- login:    loginUrl, loginMethod, loginBody, loginHeaders, tokenFrom,
- *                tokenPath, cookieName, tokenInject, tokenHeader, tokenQuery,
- *                tokenBodyKey, tokenRefreshMinutes
- * Placeholders aceitos em readBody/headers/query/write.template:
+ *   -- static: authToken, authUser, authPass, authHeader, authQuery, authKey
+ *   -- login:  loginUrl, loginMethod, loginBody, loginHeaders, tokenFrom,
+ *              tokenPath, cookieName, tokenInject, tokenHeader, tokenQuery,
+ *              tokenBodyKey, tokenRefreshMinutes
+ * Placeholders accepted in readBody/headers/query/write.template:
  *   {token} {username} {password}
  */
 'use strict';
@@ -34,12 +35,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var lastTimestampValue = 0;
     var overloading = 0;
     var readGroups = [];
-    var groupSnapshots = {};   // snapshot por endpoint (Firebase patch)
-    var streams = [];          // streams SSE abertos
-    var streamTimers = [];     // timers de reconexão
+    var groupSnapshots = {};   // per-endpoint snapshot (Firebase patch)
+    var streams = [];          // open SSE streams
+    var streamTimers = [];     // reconnect timers
     var stopped = false;
 
-    // Token/cookie obtidos no modo 'login'
+    // Token/cookie obtained in 'login' mode
     var currentToken = null;
     var currentCookie = null;
     var tokenFetchedAt = 0;
@@ -172,7 +173,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     function getByPath(obj, path) {
         if (!path) return obj;
         let p = String(path).trim();
-        // Aceita notação JSONPath simples: $.a.b, a.b, a[0].b, a["x"].b
+        // Accepts simple JSONPath notation: $.a.b, a.b, a[0].b, a["x"].b
         p = p.replace(/^\$\.?/, '');
         p = p.replace(/\[(\d+)\]/g, '.$1')
              .replace(/\["([^"]+)"\]/g, '.$1')
@@ -195,7 +196,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         return cfg;
     }
 
-    // ---- login / token dinâmico -------------------------------------------
+    // ---- login / dynamic token ----------------------------------------------
     function tokenExpired(auth) {
         if (!currentToken && !currentCookie) return true;
         if (auth.refreshMinutes > 0 && (Date.now() - tokenFetchedAt) > auth.refreshMinutes * 60000) return true;
@@ -217,7 +218,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 headers,
                 data: body,
             }));
-            // extrai token
+            // extract the token
             if (auth.tokenFrom === 'cookie') {
                 const setCookie = res.headers && res.headers['set-cookie'];
                 const list = Array.isArray(setCookie) ? setCookie : (setCookie ? [setCookie] : []);
@@ -237,12 +238,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             tokenFetchedAt = Date.now();
             logger.info(`'${data.name}' [iothttp] login ok (${auth.tokenFrom}${auth.tokenPath ? ':' + auth.tokenPath : ''})`, true);
         } catch (err) {
-            logger.error(`'${data.name}' [iothttp] login erro: ${err.message}`);
+            logger.error(`'${data.name}' [iothttp] login error: ${err.message}`);
             throw err;
         }
     }
 
-    // Executa request com auth; no 401 (modo login) renova e tenta 1x.
+    // Request with auth; on 401 (login mode) renew the token and retry once.
     async function requestWithAuth(makeConfig) {
         const auth = authConfig(data.property || {});
         await ensureToken(false);
@@ -258,7 +259,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         }
     }
 
-    // ---- streaming SSE (Firebase text/event-stream e afins) ---------------
+    // ---- SSE streaming (Firebase text/event-stream and similar) -------------
     function isStreamMode() {
         const p = data.property || {};
         return p.stream === true || p.stream === 'true' || p.readMode === 'sse';
@@ -282,11 +283,11 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         for (const line of lines) {
             if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
         }
-        if (!dataLines.length) return; // comentário/keep-alive
+        if (!dataLines.length) return; // comment/keep-alive
         const raw = dataLines.join('\n');
         let payload;
         try { payload = JSON.parse(raw); } catch (_e) { return; }
-        // Firebase: { path, data } (patch/put parciais) -> mantém snapshot
+        // Firebase: { path, data } (partial patch/put) -> keep the snapshot
         if (payload && typeof payload === 'object' && 'path' in payload && 'data' in payload) {
             groupSnapshots[group.key] = setAtPath(groupSnapshots[group.key] || {}, payload.path, payload.data);
             payload = groupSnapshots[group.key];
@@ -329,14 +330,14 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 }
             });
             stream.on('error', (err) => {
-                logger.error(`'${data.name}' [iothttp] stream ${group.path} erro: ${err.message}`);
+                logger.error(`'${data.name}' [iothttp] stream ${group.path} error: ${err.message}`);
                 _emitStatus('connect-error');
                 scheduleReconnect(group);
             });
             stream.on('end', () => scheduleReconnect(group));
-            logger.info(`'${data.name}' [iothttp] stream SSE aberto em ${group.path}`, true);
+            logger.info(`'${data.name}' [iothttp] SSE stream open on ${group.path}`, true);
         } catch (err) {
-            logger.error(`'${data.name}' [iothttp] stream ${group.path} falhou: ${err.message}`);
+            logger.error(`'${data.name}' [iothttp] stream ${group.path} failed: ${err.message}`);
             _emitStatus('connect-error');
             scheduleReconnect(group);
         }
@@ -373,7 +374,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             } else {
                 connected = false;
                 _emitStatus('connect-failed');
-                logger.error(`'${data.name}' [iothttp] URL base não configurada!`);
+                logger.error(`'${data.name}' [iothttp] base URL is not configured!`);
                 reject();
             }
         });
@@ -410,8 +411,8 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             }
             readGroups = Object.values(groups);
             groupSnapshots = {};
-            logger.info(`'${data.name}' [iothttp] dados carregados (${Object.keys(data.tags).length} tags, ${readGroups.length} endpoints)`, true);
-            // Em modo streaming, (re)abre os streams SSE.
+            logger.info(`'${data.name}' [iothttp] data loaded (${Object.keys(data.tags).length} tags, ${readGroups.length} endpoints)`, true);
+            // In streaming mode, (re)open the SSE streams.
             if (isStreamMode()) {
                 stopStreams();
                 stopped = false;
@@ -437,42 +438,51 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         if (data.tags[tagId]) utils.mergeObjectsValues(data.tags[tagId].daq, settings);
     };
 
-    // ---- escrita (comandos) ----------------------------------------------
+    // ---- write (commands) ---------------------------------------------------
     this.setValue = async function (tagId, value) {
         const tag = data.tags && data.tags[tagId];
         if (!tag) return false;
         const opt = parseJson(tag.options);
         const write = opt.write || {};
-        const method = String(write.method || opt.writeMethod || 'POST').toUpperCase();
+        // 'none' (the default in the tag dialog) makes the tag read-only: the write
+        // is rejected and no HTTP request is sent.
+        const method = String(write.method || opt.writeMethod || 'none').toUpperCase();
+        if (method === 'NONE') {
+            logger.debug(`'${data.name}' [iothttp] tag '${tag.name || tagId}' is read-only (write method: none)`);
+            return false;
+        }
         if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-            logger.error(`'${data.name}' [iothttp] método de escrita inválido: ${method}`);
+            logger.error(`'${data.name}' [iothttp] invalid write method: ${method}`);
             return false;
         }
         const path = write.path || opt.writePath || tag.address;
         const mode = write.mode || opt.bodyMode || 'json-key';
-        const contentType = write.contentType || 'application/json';
+        const headers = buildHeaders(tag);
+        const contentType = write.contentType || headers['Content-Type'] || headers['content-type'] || 'application/json';
+        headers['Content-Type'] = contentType;
         const key = write.key || opt.writeKey || tag.name || tagId;
+        const rawValue = await deviceUtils.tagRawCalculator(value, tag, runtime);
 
         let body;
         if (mode === 'raw') {
-            body = value;
+            body = rawValue;
         } else if (mode === 'form') {
             const form = new URLSearchParams();
-            form.append(key, value);
+            form.append(key, rawValue);
             body = form.toString();
         } else if (mode === 'json-template') {
             const tpl = write.template || '{"value": {value}}';
-            body = applyPlaceholders(tpl).replace(/\{value\}/g, typeof value === 'string' ? `"${value}"` : JSON.stringify(value));
+            body = applyPlaceholders(tpl).replace(/\{value\}/g, typeof rawValue === 'string' ? `"${rawValue}"` : JSON.stringify(rawValue));
         } else {
             body = {};
-            body[key] = value;
+            body[key] = rawValue;
         }
 
         try {
             await requestWithAuth(() => ({
                 method,
                 url: resolveUrl(path),
-                headers: Object.assign({}, buildHeaders(tag), { 'Content-Type': contentType }),
+                headers,
                 params: buildParams(tag),
                 data: body,
             }));
@@ -480,14 +490,14 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             logger.info(`'${data.name}' [iothttp] setValue(${key}) = ${JSON.stringify(value)}`, true, true);
             return true;
         } catch (err) {
-            logger.error(`'${data.name}' [iothttp] setValue erro: ${err.message}`);
+            logger.error(`'${data.name}' [iothttp] setValue error: ${err.message}`);
             return false;
         }
     }
 
     // ---- polling ----------------------------------------------------------
     this.polling = async function () {
-        // Modo streaming (SSE): não faz polling HTTP; mantém os streams vivos.
+        // Streaming mode (SSE): no HTTP polling, just keep the streams alive.
         if (isStreamMode()) {
             if (streams.length === 0 && !stopped) startStreams();
             return;
@@ -518,7 +528,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                     anySuccess = true;
                     await _applyGroupValues(group, res.data);
                 } catch (err) {
-                    logger.error(`'${data.name}' [iothttp] leitura ${group.path} erro: ${err.message}`);
+                    logger.error(`'${data.name}' [iothttp] read ${group.path} error: ${err.message}`);
                 }
             }
             if (anySuccess) {
@@ -558,7 +568,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 timestamp,
             };
             if (self.addDaq && deviceUtils.tagDaqToSave(varsValue[tag.id], timestamp)) {
-                changed[tag.id] = varsValue[tag.id];
+                changed[tag.id] = Object.assign({}, varsValue[tag.id], { unsPath: tag.unsPath });
             }
         }
         if (self.addDaq && !utils.isEmptyObject(changed)) {
@@ -595,7 +605,7 @@ module.exports = {
     create: function (data, logger, events, runtime) {
         return new HTTPclient(data, logger, events, runtime);
     },
-    // Executa UMA leitura (para o botão "Testar leitura" da UI).
+    // Run a single read (used by the "Test read" button in the UI).
     testRequest: async function ({ property = {}, tag = {} } = {}) {
         const parseJson = (v) => {
             if (!v) return {};

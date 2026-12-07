@@ -400,7 +400,7 @@
                                 <mat-option value="bearer">bearer</mat-option>
                                 <mat-option value="basic">basic</mat-option>
                                 <mat-option value="apiKey">apiKey</mat-option>
-                                <mat-option value="login">login (dynamic token)</mat-option>
+                                <mat-option value="login">login</mat-option>
                             </mat-select>
                         </div>
                         <div class="my-form-field inbk" style="width: 300px; margin-left: 15px;"
@@ -410,12 +410,12 @@
                         </div>
                         <div class="my-form-field inbk" style="width: 160px; margin-left: 15px;"
                             *ngIf="data.device.property.authMode === 'basic'">
-                            <span>user</span>
+                            <span>{{'device.iothttp-user' | translate}}</span>
                             <input [(ngModel)]="data.device.property.authUser" style="width: 140px" type="text">
                         </div>
                         <div class="my-form-field inbk" style="width: 160px; margin-left: 15px;"
                             *ngIf="data.device.property.authMode === 'basic'">
-                            <span>password</span>
+                            <span>{{'device.iothttp-password' | translate}}</span>
                             <input [(ngModel)]="data.device.property.authPass" style="width: 140px" type="password">
                         </div>
                         <div class="my-form-field inbk" style="width: 160px; margin-left: 15px;"
@@ -433,7 +433,7 @@
                             *ngIf="data.device.property.authMode === 'apiKey'">
                             <span>{{'device.iothttp-query-name' | translate}}</span>
                             <input [(ngModel)]="data.device.property.authQuery" style="width: 140px" type="text"
-                                placeholder="(optional)">
+                                placeholder="{{'device.iothttp-optional' | translate}}">
                         </div>
                     </div>
                     <div class="mb10 block" *ngIf="data.device.property.authMode === 'login'">

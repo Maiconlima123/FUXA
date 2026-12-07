@@ -298,8 +298,8 @@ module.exports = {
         });
 
         /**
-         * POST IoTHTTP test request (used by the tag editor "Test read" button).
-         * body: { property, tag } -> performs one read and returns { ok, status, value, data }.
+         * POST IoTHTTP test request (device "Test read" button in the UI).
+         * body: { property, tag } -> runs one read and returns { ok, status, value, data }.
          */
         prjApp.post('/api/iothttp/test', secureFnc, async function (req, res) {
             const permission = checkGroupsFnc(req);

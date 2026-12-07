@@ -78,9 +78,11 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	parityType = ['None', 'Odd', 'Even'];
 	melsecFrameType = ['1E', '3E'];
 	methodType = ['GET'];//, 'POST'];
+	parserType = ['JSON'];//, 'CSV'];
+	hostInterfaces = [];
 	httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-	// IoT HTTP driver presets
+	// IoTHTTP driver ready-made profiles
 	iotProfile = 'custom';
 	iotProfiles = ['custom', 'firebase', 'restToken', 'basic', 'oauth', 'apiKeyHeader'];
 
@@ -123,8 +125,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	get iotQueryInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.query); }
 	get iotReadBodyInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.readBody); }
 	get iotLoginBodyInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.loginBody); }
-	parserType = ['JSON'];//, 'CSV'];
-	hostInterfaces = [];
+
 	modbusRtuOptionType = [ModbusOptionType.SerialPort, ModbusOptionType.RTUBufferedPort, ModbusOptionType.AsciiPort];
 	modbusTcpOptionType = [ModbusOptionType.TcpPort, ModbusOptionType.UdpPort, ModbusOptionType.TcpRTUBufferedPort, ModbusOptionType.TelnetPort];
 	modbusReuseModeType = ModbusReuseModeType;
