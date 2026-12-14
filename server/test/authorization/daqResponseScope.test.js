@@ -37,6 +37,7 @@ function createRuntime(getNodeValues) {
         './redisBridge': { create: () => ({ start() {}, stop: () => Promise.resolve() }) },
         './redisCommandBridge': { create: () => ({ start() {}, stop: () => Promise.resolve(), isEnabled: () => false }) },
         './fuxaTagCatalog': { create: () => ({ start() {}, stop() {}, bind() {} }) },
+        './devices/tag-permission': require('../../runtime/devices/tag-permission'),
         './storage/daqstorage': {
             init() {},
             getNodeValues(...args) {
