@@ -21306,7 +21306,10 @@ let TagImportS7Component = class TagImportS7Component {
       }
       if (/^END_STRUCT\b/i.test(line)) {
         if (structStack.length) {
+          // A struct always occupies an even number of bytes, so whatever
+          // follows it starts on a word boundary.
           closeBits();
+          alignEven();
           structStack.pop();
           continue;
         }
@@ -21370,7 +21373,11 @@ let TagImportS7Component = class TagImportS7Component {
         }
       } else {
         closeBits();
-        alignEven();
+        // Only multi-byte types align to an even byte; Byte/Char/SInt/SByte/USInt
+        // are 1-byte members and can sit on any offset (e.g. right after a Bool).
+        if (def.size > 1) {
+          alignEven();
+        }
         address = `DB${this.dbNumber}.${def.kind}${byteOffset}`;
         offsetText = String(byteOffset);
         byteOffset += def.size;
