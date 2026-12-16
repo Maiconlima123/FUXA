@@ -2229,7 +2229,6 @@
     "device.import-db-number": "DB Number",
     "device.import-base-offset": "Base offset (bytes)",
     "device.import-prefix": "Prefix filter (optional)",
-    "device.import-align": "DWord/Real alignment",
     "device.import-status": "Status",
     "device.import-new": "new",
     "device.import-duplicate": "already exists",
@@ -2257,5 +2256,13 @@
     "dlg.app-settings-redis-testing": "Testing...",
     "dlg.app-settings-redis-save": "Save",
     "msg.redis-test-success": "Redis connection successful ({{latency}} ms)",
-    "msg.redis-test-error": "Redis connection failed: {{error}}"
+    "msg.redis-test-error": "Redis connection failed: {{error}}",
+    "device.import-err-array": "Arrays are not supported",
+    "device.import-err-at": "Name cannot contain '@'",
+    "device.import-err-db": "Enter the DB number above before loading the file.",
+    "device.import-err-empty": "No variables found in the file.",
+    "device.import-err-file": "Could not read the file.",
+    "device.import-err-optimized": "Optimized DB: absolute addresses are not available (optimized blocks have no fixed layout). Re-export the DB with non-optimized access.",
+    "device.import-err-type": "Type '{{type}}' is not supported",
+    "device.import-err-unknown": "Type/address not recognized"
 }

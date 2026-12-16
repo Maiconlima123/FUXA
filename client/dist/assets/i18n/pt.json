@@ -2195,7 +2195,6 @@
     "device.import-db-number": "Número do DB",
     "device.import-base-offset": "Offset base (bytes)",
     "device.import-prefix": "Filtro por prefixo (opcional)",
-    "device.import-align": "Alinhamento DWord/Real",
     "device.import-status": "Situação",
     "device.import-new": "nova",
     "device.import-duplicate": "já existe",
@@ -2223,5 +2222,13 @@
     "dlg.app-settings-redis-testing": "Testando...",
     "dlg.app-settings-redis-save": "Salvar",
     "msg.redis-test-success": "Conexão com o Redis bem-sucedida ({{latency}} ms)",
-    "msg.redis-test-error": "Falha na conexão com o Redis: {{error}}"
+    "msg.redis-test-error": "Falha na conexão com o Redis: {{error}}",
+    "device.import-err-array": "Array não suportado",
+    "device.import-err-at": "Nome não pode conter '@'",
+    "device.import-err-db": "Informe o número do DB acima antes de carregar o arquivo.",
+    "device.import-err-empty": "Nenhuma variável encontrada no arquivo.",
+    "device.import-err-file": "Falha ao ler o arquivo.",
+    "device.import-err-optimized": "DB otimizado: não há endereços absolutos (blocos otimizados não têm layout fixo). Exporte o DB com acesso não otimizado.",
+    "device.import-err-type": "Tipo '{{type}}' não suportado",
+    "device.import-err-unknown": "Tipo/endereço não reconhecido"
 }

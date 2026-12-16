@@ -21093,6 +21093,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tag_import_s7_component_scss_ngResource__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./tag-import-s7.component.scss?ngResource */ 26353);
 /* harmony import */ var _tag_import_s7_component_scss_ngResource__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(_tag_import_s7_component_scss_ngResource__WEBPACK_IMPORTED_MODULE_1__);
 /* harmony import */ var _angular_core__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @angular/core */ 37580);
+/* harmony import */ var _ngx_translate_core__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @ngx-translate/core */ 597);
 /* harmony import */ var _angular_material_dialog__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @angular/material/dialog */ 12587);
 /* harmony import */ var _models_device__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../_models/device */ 67546);
 /* harmony import */ var _helpers_utils__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../_helpers/utils */ 23728);
@@ -21112,113 +21113,114 @@ var __metadata = undefined && undefined.__metadata || function (k, v) {
 
 
 
-// Layout de DB S7 (não otimizado). Alinhamento:
-// Bool = bit empacotado; Byte = 1; Int/Word = 2; DInt/DWord/Real = 4 (config).
+
+// Non-optimized S7 DB layout (classic access): Bool is bit packed; every multi-byte
+// type (Int/Word/DInt/DWord/Real) and nested Struct starts on an even byte - there is
+// no 4-byte alignment in a standard DB. Byte types (Byte/Char/SByte/USInt/SInt) are
+// 1 byte. FUXA has no signed 8-bit tag type, so SInt/SByte/USInt are imported as
+// Byte to keep the byte width (and therefore every following offset) correct.
 const TYPE_MAP = {
   bool: {
     fuxa: 'Bool',
     kind: 'DBX',
-    size: 0,
-    align: 0
+    size: 0
   },
   byte: {
     fuxa: 'Byte',
     kind: 'DBB',
-    size: 1,
-    align: 1
+    size: 1
   },
   char: {
     fuxa: 'Byte',
     kind: 'DBB',
-    size: 1,
-    align: 1
+    size: 1
   },
   sbyte: {
     fuxa: 'Byte',
     kind: 'DBB',
-    size: 1,
-    align: 1
+    size: 1
   },
   usint: {
     fuxa: 'Byte',
     kind: 'DBB',
-    size: 1,
-    align: 1
+    size: 1
+  },
+  sint: {
+    fuxa: 'Byte',
+    kind: 'DBB',
+    size: 1
   },
   int: {
     fuxa: 'Int',
     kind: 'DBW',
-    size: 2,
-    align: 2
-  },
-  sint: {
-    fuxa: 'Int',
-    kind: 'DBW',
-    size: 2,
-    align: 2
+    size: 2
   },
   word: {
     fuxa: 'Word',
     kind: 'DBW',
-    size: 2,
-    align: 2
+    size: 2
   },
   uint: {
     fuxa: 'Word',
     kind: 'DBW',
-    size: 2,
-    align: 2
+    size: 2
   },
   dint: {
     fuxa: 'DInt',
     kind: 'DBD',
-    size: 4,
-    align: 4
+    size: 4
   },
   udint: {
     fuxa: 'DWord',
     kind: 'DBD',
-    size: 4,
-    align: 4
+    size: 4
   },
   dword: {
     fuxa: 'DWord',
     kind: 'DBD',
-    size: 4,
-    align: 4
+    size: 4
   },
   real: {
     fuxa: 'Real',
     kind: 'DBD',
-    size: 4,
-    align: 4
-  },
-  lreal: {
-    fuxa: 'Real',
-    kind: 'DBD',
-    size: 8,
-    align: 4
+    size: 4
   }
+  // LReal intentionally omitted: FUXA has no 64-bit tag type and mapping it to Real
+  // would reserve 8 bytes while the tag only reads 4, shifting every later offset.
 };
 let TagImportS7Component = class TagImportS7Component {
   dialogRef;
   data;
+  translate;
   dbNumber = null;
   baseOffset = 0;
   prefixFilter = '';
-  alignDword4 = true;
   fileName = '';
+  loadedText = '';
+  loadedFileName = '';
   parseError = '';
   rows = [];
   format = 'unknown';
   existingNames;
   existingAddresses;
-  constructor(dialogRef, data) {
+  constructor(dialogRef, data, translate) {
     this.dialogRef = dialogRef;
     this.data = data;
+    this.translate = translate;
     const tags = data && data.tags ? data.tags : [];
     this.existingNames = new Set(tags.map(t => String(t.name || '').trim().toLowerCase()));
     this.existingAddresses = new Set(tags.map(t => this.normAddr(t.address)));
+  }
+  get isValidDb() {
+    const n = Number(this.dbNumber);
+    return Number.isInteger(n) && n >= 1 && n <= 65535;
+  }
+  onDbNumberChange() {
+    // The DB number can be filled (or changed) after the file is chosen: re-parse the
+    // loaded file so the preview always matches the number in the field.
+    if (this.loadedText) {
+      this.parse(this.loadedText, this.loadedFileName);
+    }
   }
   normAddr(addr) {
     return String(addr || '').replace(/\s/g, '').replace(/^%/, '').toUpperCase();
@@ -21229,13 +21231,16 @@ let TagImportS7Component = class TagImportS7Component {
       return;
     }
     this.fileName = file.name;
+    this.loadedFileName = file.name;
     const reader = new FileReader();
     reader.onload = () => {
+      const text = String(reader.result || '');
+      this.loadedText = text;
       try {
-        this.parse(String(reader.result || ''), file.name);
+        this.parse(text, file.name);
       } catch (e) {
         this.rows = [];
-        this.parseError = e && e.message ? e.message : 'Falha ao ler o arquivo.';
+        this.parseError = e && e.message ? e.message : this.translate.instant('device.import-err-file');
       }
     };
     reader.readAsText(file);
@@ -21244,77 +21249,113 @@ let TagImportS7Component = class TagImportS7Component {
   parse(text, fileName) {
     this.parseError = '';
     this.rows = [];
+    if (!this.isValidDb) {
+      // The TIA external source (.db) does not carry the DB number: without it the
+      // generated DBx addresses would be invalid (DBnull.*), so refuse to parse.
+      this.format = 'unknown';
+      this.parseError = this.translate.instant('device.import-err-db');
+      return;
+    }
     const clean = text.replace(/\r/g, '');
     if (/DATA_BLOCK/i.test(clean) && /STRUCT/i.test(clean)) {
       this.format = 'scl';
+      if (/S7_Optimized_Access\s*:=\s*'TRUE'/i.test(clean)) {
+        // Optimized access blocks have no fixed layout: absolute DBx addresses
+        // cannot be read through PUT/GET, so refuse instead of inventing offsets.
+        this.parseError = this.translate.instant('device.import-err-optimized');
+        return;
+      }
       this.parseScl(clean);
     } else {
       this.format = 'csv';
       this.parseCsv(clean);
     }
     if (!this.rows.length && !this.parseError) {
-      this.parseError = 'Nenhuma variável encontrada no arquivo.';
+      this.parseError = this.translate.instant('device.import-err-empty');
     }
   }
-  // ---- SCL (fonte externa do TIA: DATA_BLOCK ... STRUCT ... END_STRUCT) ----
+  // ---- SCL (external TIA source: DATA_BLOCK ... STRUCT ... END_STRUCT) ----
   parseScl(text) {
     const lines = text.split('\n');
     let inStruct = false;
     let byteOffset = this.baseOffset;
     let bitPos = 0;
+    const structStack = [];
     const closeBits = () => {
       if (bitPos > 0) {
         byteOffset++;
         bitPos = 0;
       }
     };
-    const align = a => {
-      if (a > 1 && byteOffset % a !== 0) {
-        byteOffset += a - byteOffset % a;
+    // Standard (non-optimized) DB: multi-byte types and nested Structs align to an even byte.
+    const alignEven = () => {
+      if (byteOffset % 2 !== 0) {
+        byteOffset++;
       }
     };
+    const memberRe = /^(?:(?:hidden|visible|readonly)\s+)?(?:"([^"]+)"|([A-Za-z_][\w\-]*))\s*:\s*([A-Za-z][A-Za-z0-9_]*)(\s*\[[^\]]*\])?/;
     for (const raw of lines) {
-      const line = raw.trim();
+      // TIA writes non-default attributes as `hidden { ExternalAccessible := 'False'; ... } : Int;`
+      const line = raw.trim().replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!line) {
+        continue;
+      }
       if (/^STRUCT\b/i.test(line)) {
         inStruct = true;
         continue;
       }
-      if (/^END_STRUCT/i.test(line)) {
-        break;
+      if (/^END_STRUCT\b/i.test(line)) {
+        if (structStack.length) {
+          closeBits();
+          structStack.pop();
+          continue;
+        }
+        break; // root END_STRUCT
       }
-      if (!inStruct || !line) {
+      if (!inStruct) {
         continue;
       }
-      const m = /^(?:"([^"]+)"|([A-Za-z_][\w\-]*))\s*:\s*([A-Za-z][A-Za-z0-9_]*)(\s*\[[^\]]*\])?/.exec(line);
+      const m = memberRe.exec(line);
       if (!m) {
         continue;
       }
       const name = (m[1] || m[2] || '').trim();
-      const s7type = (m[3] || '').trim().toLowerCase();
+      const rawType = (m[3] || '').trim();
+      const s7type = rawType.toLowerCase();
       if (m[4]) {
-        // array — fora do escopo v1
+        // arrays are out of scope in v1
         this.rows.push({
-          name,
+          name: this.qualifiedName(structStack, name),
           fuxaType: '',
           address: '',
           offsetText: '',
           status: 'invalid',
-          message: 'Array não suportado'
+          message: this.translate.instant('device.import-err-array')
         });
+        continue;
+      }
+      if (s7type === 'struct') {
+        // a nested struct starts on a new even byte and reserves no bytes of its own
+        closeBits();
+        alignEven();
+        structStack.push(name);
         continue;
       }
       const def = TYPE_MAP[s7type];
       if (!def) {
         this.rows.push({
-          name,
+          name: this.qualifiedName(structStack, name),
           fuxaType: '',
           address: '',
           offsetText: '',
           status: 'invalid',
-          message: `Tipo '${m[3]}' não suportado`
+          message: this.translate.instant('device.import-err-type', {
+            type: rawType
+          })
         });
         continue;
       }
+      const tagName = this.qualifiedName(structStack, name);
       let address = '';
       let offsetText = '';
       if (s7type === 'bool') {
@@ -21327,14 +21368,16 @@ let TagImportS7Component = class TagImportS7Component {
         }
       } else {
         closeBits();
-        const a = def.align === 4 && !this.alignDword4 ? 2 : def.align;
-        align(a);
+        alignEven();
         address = `DB${this.dbNumber}.${def.kind}${byteOffset}`;
         offsetText = String(byteOffset);
         byteOffset += def.size;
       }
-      this.pushRow(name, def.fuxa, address, offsetText);
+      this.pushRow(tagName, def.fuxa, address, offsetText);
     }
+  }
+  qualifiedName(stack, name) {
+    return stack.length ? stack.join('.') + '.' + name : name;
   }
   // ---- CSV (tabela de tags do PLC e/ou exportação de DB) ----
   parseCsv(text) {
@@ -21390,7 +21433,7 @@ let TagImportS7Component = class TagImportS7Component {
         address,
         offsetText,
         status: 'invalid',
-        message: 'Tipo/endereço não reconhecido'
+        message: this.translate.instant('device.import-err-unknown')
       });
       return;
     }
@@ -21401,7 +21444,7 @@ let TagImportS7Component = class TagImportS7Component {
         address,
         offsetText,
         status: 'invalid',
-        message: "Nome não pode conter '@'"
+        message: this.translate.instant('device.import-err-at')
       });
       return;
     }
@@ -21422,6 +21465,9 @@ let TagImportS7Component = class TagImportS7Component {
     return p ? this.rows.filter(r => r.name.toLowerCase().startsWith(p)) : this.rows;
   }
   add() {
+    if (!this.isValidDb) {
+      return;
+    }
     const p = this.prefixFilter.trim().toLowerCase();
     const selected = this.rows.filter(r => r.status === 'new' && (!p || r.name.toLowerCase().startsWith(p)));
     const tags = selected.map(r => {
@@ -21445,13 +21491,15 @@ let TagImportS7Component = class TagImportS7Component {
       type: _angular_core__WEBPACK_IMPORTED_MODULE_5__.Inject,
       args: [_angular_material_dialog__WEBPACK_IMPORTED_MODULE_4__.MAT_DIALOG_DATA]
     }]
+  }, {
+    type: _ngx_translate_core__WEBPACK_IMPORTED_MODULE_6__.TranslateService
   }];
 };
 TagImportS7Component = __decorate([(0,_angular_core__WEBPACK_IMPORTED_MODULE_5__.Component)({
   selector: 'app-tag-import-s7',
   template: _tag_import_s7_component_html_ngResource__WEBPACK_IMPORTED_MODULE_0__,
   styles: [(_tag_import_s7_component_scss_ngResource__WEBPACK_IMPORTED_MODULE_1___default())]
-}), __metadata("design:paramtypes", [_angular_material_dialog__WEBPACK_IMPORTED_MODULE_4__.MatDialogRef, Object])], TagImportS7Component);
+}), __metadata("design:paramtypes", [_angular_material_dialog__WEBPACK_IMPORTED_MODULE_4__.MatDialogRef, Object, _ngx_translate_core__WEBPACK_IMPORTED_MODULE_6__.TranslateService])], TagImportS7Component);
 
 
 /***/ }),
@@ -83504,7 +83552,7 @@ module.exports = "<div style=\"width: 100%;height: 100% !important;position: abs
 /***/ ((module) => {
 
 "use strict";
-module.exports = "<div class=\"import-dialog\">\r\n    <h1 mat-dialog-title class=\"dialog-title\">{{'device.import-title' | translate}}</h1>\r\n    <mat-icon (click)=\"cancel()\" class=\"dialog-close-btn\">clear</mat-icon>\r\n\r\n    <div mat-dialog-content class=\"import-content\">\r\n        <div class=\"import-form\">\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-file' | translate}}</span>\r\n                <input type=\"file\" accept=\".db,.csv,.txt\" (change)=\"onFile($event)\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-db-number' | translate}}</span>\r\n                <input type=\"number\" min=\"1\" max=\"65535\" [(ngModel)]=\"dbNumber\" name=\"dbNumber\" required>\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-base-offset' | translate}}</span>\r\n                <input type=\"number\" min=\"0\" [(ngModel)]=\"baseOffset\" name=\"baseOffset\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-prefix' | translate}}</span>\r\n                <input type=\"text\" [(ngModel)]=\"prefixFilter\" name=\"prefixFilter\" placeholder=\"Status_, processo_\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-align' | translate}}</span>\r\n                <mat-select [(value)]=\"alignDword4\" name=\"alignDword4\">\r\n                    <mat-option [value]=\"true\">DWord/Real = 4 bytes</mat-option>\r\n                    <mat-option [value]=\"false\">DWord/Real = 2 bytes</mat-option>\r\n                </mat-select>\r\n            </div>\r\n        </div>\r\n\r\n        <div class=\"import-info\" *ngIf=\"fileName\">\r\n            <span>{{ fileName }} · {{ rows.length }} variáveis · <b class=\"ok\">{{ newCount }} novas</b></span>\r\n        </div>\r\n        <div class=\"import-error\" *ngIf=\"parseError\">{{ parseError }}</div>\r\n\r\n        <div class=\"import-preview\" *ngIf=\"rows.length\">\r\n            <table class=\"import-table\">\r\n                <thead>\r\n                    <tr>\r\n                        <th>{{'device.list-name' | translate}}</th>\r\n                        <th>{{'device.list-type' | translate}}</th>\r\n                        <th>{{'device.list-address' | translate}}</th>\r\n                        <th>{{'device.import-status' | translate}}</th>\r\n                    </tr>\r\n                </thead>\r\n                <tbody>\r\n                    <tr *ngFor=\"let r of visibleRows()\" [ngClass]=\"r.status\">\r\n                        <td>{{ r.name }}</td>\r\n                        <td>{{ r.fuxaType || '—' }}</td>\r\n                        <td>{{ r.address || '—' }}</td>\r\n                        <td>\r\n                            <span *ngIf=\"r.status === 'new'\">{{'device.import-new' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'duplicate'\">{{'device.import-duplicate' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'invalid'\">{{'device.import-invalid' | translate}} ({{ r.message }})</span>\r\n                        </td>\r\n                    </tr>\r\n                </tbody>\r\n            </table>\r\n        </div>\r\n\r\n        <p class=\"import-hint\">{{'device.import-hint' | translate}}</p>\r\n    </div>\r\n\r\n    <div mat-dialog-actions class=\"dialog-action\">\r\n        <button mat-raised-button (click)=\"cancel()\">{{'dlg.cancel' | translate}}</button>\r\n        <button mat-raised-button color=\"primary\" [disabled]=\"newCount === 0\" (click)=\"add()\">\r\n            {{'device.import-add' | translate}} ({{ newCount }})\r\n        </button>\r\n    </div>\r\n</div>\r\n";
+module.exports = "<div class=\"import-dialog\">\r\n    <h1 mat-dialog-title class=\"dialog-title\">{{'device.import-title' | translate}}</h1>\r\n    <mat-icon (click)=\"cancel()\" class=\"dialog-close-btn\">clear</mat-icon>\r\n\r\n    <div mat-dialog-content class=\"import-content\">\r\n        <div class=\"import-form\">\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-file' | translate}}</span>\r\n                <input type=\"file\" accept=\".db,.csv,.txt\" (change)=\"onFile($event)\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-db-number' | translate}}</span>\r\n                <input type=\"number\" min=\"1\" max=\"65535\" [(ngModel)]=\"dbNumber\" (ngModelChange)=\"onDbNumberChange()\" name=\"dbNumber\" required>\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-base-offset' | translate}}</span>\r\n                <input type=\"number\" min=\"0\" [(ngModel)]=\"baseOffset\" name=\"baseOffset\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-prefix' | translate}}</span>\r\n                <input type=\"text\" [(ngModel)]=\"prefixFilter\" name=\"prefixFilter\" placeholder=\"Status_, processo_\">\r\n            </div>\r\n        </div>\r\n\r\n        <div class=\"import-info\" *ngIf=\"fileName\">\r\n            <span>{{ fileName }} · {{ rows.length }} variáveis · <b class=\"ok\">{{ newCount }} novas</b></span>\r\n        </div>\r\n        <div class=\"import-error\" *ngIf=\"parseError\">{{ parseError }}</div>\r\n\r\n        <div class=\"import-preview\" *ngIf=\"rows.length\">\r\n            <table class=\"import-table\">\r\n                <thead>\r\n                    <tr>\r\n                        <th>{{'device.list-name' | translate}}</th>\r\n                        <th>{{'device.list-type' | translate}}</th>\r\n                        <th>{{'device.list-address' | translate}}</th>\r\n                        <th>{{'device.import-status' | translate}}</th>\r\n                    </tr>\r\n                </thead>\r\n                <tbody>\r\n                    <tr *ngFor=\"let r of visibleRows()\" [ngClass]=\"r.status\">\r\n                        <td>{{ r.name }}</td>\r\n                        <td>{{ r.fuxaType || '—' }}</td>\r\n                        <td>{{ r.address || '—' }}</td>\r\n                        <td>\r\n                            <span *ngIf=\"r.status === 'new'\">{{'device.import-new' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'duplicate'\">{{'device.import-duplicate' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'invalid'\">{{'device.import-invalid' | translate}} ({{ r.message }})</span>\r\n                        </td>\r\n                    </tr>\r\n                </tbody>\r\n            </table>\r\n        </div>\r\n\r\n        <p class=\"import-hint\">{{'device.import-hint' | translate}}</p>\r\n    </div>\r\n\r\n    <div mat-dialog-actions class=\"dialog-action\">\r\n        <button mat-raised-button (click)=\"cancel()\">{{'dlg.cancel' | translate}}</button>\r\n        <button mat-raised-button color=\"primary\" [disabled]=\"newCount === 0\" (click)=\"add()\">\r\n            {{'device.import-add' | translate}} ({{ newCount }})\r\n        </button>\r\n    </div>\r\n</div>\r\n";
 
 /***/ }),
 
@@ -85330,7 +85378,7 @@ module.exports = "<div id=\"container\"  class=\"view-container\" #container>\r\
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"fuxa","version":"1.3.7-3126","keywords":[],"author":"frangoteam <info@frangoteam.org>","description":"Web-based Process Visualization (SCADA/HMI/Dashboard) software","repository":{"type":"git","url":"https://github.com/frangoteam/FUXA.git"},"scripts":{"ng":"ng","start":"ng serve","start:lan":"ng serve --host 0.0.0.0 --disable-host-check","demo":"ng serve -c demo","client":"ng serve -c client","build":"ng build","lint":"ng lint","test:scripts":"node --test test/home-scheduled-scripts.test.cjs","test:internal-tags":"node --test test/internal-tag-init.test.cjs","test:input-confirm":"node --test test/input-confirm.test.cjs","test:chart-states":"node --test test/chart-states.test.cjs","test:connection-overlay":"node --test test/connection-overlay.test.cjs","test:tag-paste":"node --test test/pasted-tag-selection.test.cjs","test:svg-colors":"node --test test/svg-widget-colors.test.cjs","test:shape-actions":"node --test test/shape-concurrent-actions.test.cjs","test:treetable-ordering":"node --test test/treetable-ordering.test.cjs","test:script-authorization":"node --test test/script-authorization.test.cjs","test:dialog-page-navigation":"node --test test/dialog-page-navigation.test.cjs","test:device-import":"node --test test/device-import-duplicates.test.cjs","test:graph-change-detection":"node --test test/graph-change-detection.test.cjs","test:widget-bindings":"node --test test/widget-shared-tag-bindings.test.cjs","test:script-console":"node --test test/script-test-console.test.cjs","e2e":"ng e2e"},"dependencies":{"@angular/animations":"18.2.14","@angular/cdk":"18.2.14","@angular/common":"18.2.14","@angular/compiler":"18.2.14","@angular/core":"18.2.14","@angular/forms":"18.2.14","@angular/material":"18.2.14","@angular/material-moment-adapter":"18.2.14","@angular/platform-browser":"18.2.14","@angular/platform-browser-dynamic":"18.2.14","@angular/router":"18.2.14","@ctrl/ngx-codemirror":"^5.1.1","@ngx-translate/core":"^14.0.0","@ngx-translate/http-loader":"^7.0.0","acorn":"^8.15.0","angular-gridster2":"^18.0.1","angular2-draggable":"^16.0.0","bcryptjs":"^2.4.3","body-parser":"^1.20.3","chart.js":"^3.9.1","chartjs-plugin-datalabels":"^2.1.0","codemirror":"^5.65.12","fecha":"^4.2.3","file-saver":"2.0.5","html5-qrcode":"^2.3.8","leaflet":"^1.9.4","material-icons":"^1.13.2","moment":"^2.29.4","ng2-charts":"^4.1.1","ngx-color-picker":"^13.0.0","ngx-toastr":"^16.2.0","panzoom":"^9.4.3","pdfmake":"^0.2.7","qrcode":"^1.5.4","rxjs":"^7.8.0","socket.io-client":"4.8.1","tslib":"^2.5.0","uplot":"1.6.32","xgplayer":"3.0.13","xgplayer-flv.js":"3.0.13","xgplayer-hls.js":"3.0.13","zone.js":"~0.14.10"},"devDependencies":{"@angular-devkit/build-angular":"18.2.21","@angular-eslint/builder":"18.4.3","@angular-eslint/eslint-plugin":"18.4.3","@angular-eslint/eslint-plugin-template":"18.4.3","@angular-eslint/schematics":"18.4.3","@angular-eslint/template-parser":"18.4.3","@angular/cli":"18.2.21","@angular/compiler-cli":"18.2.14","@angular/language-service":"18.2.14","@types/codemirror":"^5.60.7","@types/leaflet":"^1.9.16","@types/node":"^18.0.0","@types/qrcode":"^1.5.6","@typescript-eslint/eslint-plugin":"^7.11.0","@typescript-eslint/parser":"^7.11.0","@typescript-eslint/types":"^7.11.0","@typescript-eslint/utils":"^7.11.0","eslint":"^8.57.1","eslint-plugin-import":"2.26.0","eslint-plugin-jsdoc":"39.5.0","eslint-plugin-prefer-arrow":"1.2.3","eslint-plugin-unused-imports":"^3.2.0","playwright":"1.56.1","sass":"^1.36.0","ts-node":"~10.9.1","typescript":"~5.4.5"}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"fuxa","version":"1.3.7-3126","keywords":[],"author":"frangoteam <info@frangoteam.org>","description":"Web-based Process Visualization (SCADA/HMI/Dashboard) software","repository":{"type":"git","url":"https://github.com/frangoteam/FUXA.git"},"scripts":{"ng":"ng","start":"ng serve","start:lan":"ng serve --host 0.0.0.0 --disable-host-check","demo":"ng serve -c demo","client":"ng serve -c client","build":"ng build","lint":"ng lint","test:scripts":"node --test test/home-scheduled-scripts.test.cjs","test:internal-tags":"node --test test/internal-tag-init.test.cjs","test:input-confirm":"node --test test/input-confirm.test.cjs","test:chart-states":"node --test test/chart-states.test.cjs","test:connection-overlay":"node --test test/connection-overlay.test.cjs","test:tag-paste":"node --test test/pasted-tag-selection.test.cjs","test:svg-colors":"node --test test/svg-widget-colors.test.cjs","test:shape-actions":"node --test test/shape-concurrent-actions.test.cjs","test:treetable-ordering":"node --test test/treetable-ordering.test.cjs","test:script-authorization":"node --test test/script-authorization.test.cjs","test:dialog-page-navigation":"node --test test/dialog-page-navigation.test.cjs","test:device-import":"node --test test/device-import-duplicates.test.cjs","test:graph-change-detection":"node --test test/graph-change-detection.test.cjs","test:widget-bindings":"node --test test/widget-shared-tag-bindings.test.cjs","test:script-console":"node --test test/script-test-console.test.cjs","test:s7-tag-import":"node --test test/s7-tag-import-parser.test.cjs","e2e":"ng e2e"},"dependencies":{"@angular/animations":"18.2.14","@angular/cdk":"18.2.14","@angular/common":"18.2.14","@angular/compiler":"18.2.14","@angular/core":"18.2.14","@angular/forms":"18.2.14","@angular/material":"18.2.14","@angular/material-moment-adapter":"18.2.14","@angular/platform-browser":"18.2.14","@angular/platform-browser-dynamic":"18.2.14","@angular/router":"18.2.14","@ctrl/ngx-codemirror":"^5.1.1","@ngx-translate/core":"^14.0.0","@ngx-translate/http-loader":"^7.0.0","acorn":"^8.15.0","angular-gridster2":"^18.0.1","angular2-draggable":"^16.0.0","bcryptjs":"^2.4.3","body-parser":"^1.20.3","chart.js":"^3.9.1","chartjs-plugin-datalabels":"^2.1.0","codemirror":"^5.65.12","fecha":"^4.2.3","file-saver":"2.0.5","html5-qrcode":"^2.3.8","leaflet":"^1.9.4","material-icons":"^1.13.2","moment":"^2.29.4","ng2-charts":"^4.1.1","ngx-color-picker":"^13.0.0","ngx-toastr":"^16.2.0","panzoom":"^9.4.3","pdfmake":"^0.2.7","qrcode":"^1.5.4","rxjs":"^7.8.0","socket.io-client":"4.8.1","tslib":"^2.5.0","uplot":"1.6.32","xgplayer":"3.0.13","xgplayer-flv.js":"3.0.13","xgplayer-hls.js":"3.0.13","zone.js":"~0.14.10"},"devDependencies":{"@angular-devkit/build-angular":"18.2.21","@angular-eslint/builder":"18.4.3","@angular-eslint/eslint-plugin":"18.4.3","@angular-eslint/eslint-plugin-template":"18.4.3","@angular-eslint/schematics":"18.4.3","@angular-eslint/template-parser":"18.4.3","@angular/cli":"18.2.21","@angular/compiler-cli":"18.2.14","@angular/language-service":"18.2.14","@types/codemirror":"^5.60.7","@types/leaflet":"^1.9.16","@types/node":"^18.0.0","@types/qrcode":"^1.5.6","@typescript-eslint/eslint-plugin":"^7.11.0","@typescript-eslint/parser":"^7.11.0","@typescript-eslint/types":"^7.11.0","@typescript-eslint/utils":"^7.11.0","eslint":"^8.57.1","eslint-plugin-import":"2.26.0","eslint-plugin-jsdoc":"39.5.0","eslint-plugin-prefer-arrow":"1.2.3","eslint-plugin-unused-imports":"^3.2.0","playwright":"1.56.1","sass":"^1.36.0","ts-node":"~10.9.1","typescript":"~5.4.5"}}');
 
 /***/ })
 
