@@ -2234,7 +2234,7 @@
     "device.import-duplicate": "already exists",
     "device.import-invalid": "invalid",
     "device.import-add": "Add tags",
-    "device.import-hint": "The TIA external source (.db) does not include the DB number — enter it above. Existing tags are never overwritten or duplicated; only new names/addresses are added.",
+    "device.import-hint": "The TIA external source (.db) does not include the DB number — enter it above. Use the checkboxes to pick only the variables you want to import. Existing tags are never overwritten or duplicated; only new names/addresses are added.",
     "dlg.app-settings-redis": "Redis",
     "dlg.app-settings-redis-hint": "Publish FUXA runtime events to an external Redis-compatible service using Redis Streams. FUXA never starts or embeds Redis.",
     "dlg.app-settings-redis-enabled": "Publish events",
@@ -2264,5 +2264,7 @@
     "device.import-err-file": "Could not read the file.",
     "device.import-err-optimized": "Optimized DB: absolute addresses are not available (optimized blocks have no fixed layout). Re-export the DB with non-optimized access.",
     "device.import-err-type": "Type '{{type}}' is not supported",
-    "device.import-err-unknown": "Type/address not recognized"
+    "device.import-err-unknown": "Type/address not recognized",
+    "device.import-toggle-all": "Select/deselect all listed",
+    "device.import-summary": "{{total}} variables · {{selected}} selected"
 }

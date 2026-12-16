@@ -21330,6 +21330,7 @@ let TagImportS7Component = class TagImportS7Component {
           address: '',
           offsetText: '',
           status: 'invalid',
+          selected: false,
           message: this.translate.instant('device.import-err-array')
         });
         continue;
@@ -21349,6 +21350,7 @@ let TagImportS7Component = class TagImportS7Component {
           address: '',
           offsetText: '',
           status: 'invalid',
+          selected: false,
           message: this.translate.instant('device.import-err-type', {
             type: rawType
           })
@@ -21433,6 +21435,7 @@ let TagImportS7Component = class TagImportS7Component {
         address,
         offsetText,
         status: 'invalid',
+        selected: false,
         message: this.translate.instant('device.import-err-unknown')
       });
       return;
@@ -21444,6 +21447,7 @@ let TagImportS7Component = class TagImportS7Component {
         address,
         offsetText,
         status: 'invalid',
+        selected: false,
         message: this.translate.instant('device.import-err-at')
       });
       return;
@@ -21454,22 +21458,40 @@ let TagImportS7Component = class TagImportS7Component {
       fuxaType,
       address,
       offsetText,
-      status: isDup ? 'duplicate' : 'new'
+      status: isDup ? 'duplicate' : 'new',
+      selected: !isDup
     });
   }
   get newCount() {
     return this.rows.filter(r => r.status === 'new').length;
   }
+  get selectedCount() {
+    return this.selectedRows().length;
+  }
+  get allVisibleSelected() {
+    const visible = this.visibleRows().filter(r => r.status === 'new');
+    return visible.length > 0 && visible.every(r => r.selected !== false);
+  }
   visibleRows() {
     const p = this.prefixFilter.trim().toLowerCase();
     return p ? this.rows.filter(r => r.name.toLowerCase().startsWith(p)) : this.rows;
+  }
+  selectedRows() {
+    const p = this.prefixFilter.trim().toLowerCase();
+    return this.rows.filter(r => r.status === 'new' && r.selected !== false && (!p || r.name.toLowerCase().startsWith(p)));
+  }
+  toggleVisible(checked) {
+    for (const r of this.visibleRows()) {
+      if (r.status === 'new') {
+        r.selected = checked;
+      }
+    }
   }
   add() {
     if (!this.isValidDb) {
       return;
     }
-    const p = this.prefixFilter.trim().toLowerCase();
-    const selected = this.rows.filter(r => r.status === 'new' && (!p || r.name.toLowerCase().startsWith(p)));
+    const selected = this.selectedRows();
     const tags = selected.map(r => {
       const tag = new _models_device__WEBPACK_IMPORTED_MODULE_2__.Tag(_helpers_utils__WEBPACK_IMPORTED_MODULE_3__.Utils.getGUID(_models_device__WEBPACK_IMPORTED_MODULE_2__.TAG_PREFIX));
       tag.name = r.name;
@@ -83552,7 +83574,7 @@ module.exports = "<div style=\"width: 100%;height: 100% !important;position: abs
 /***/ ((module) => {
 
 "use strict";
-module.exports = "<div class=\"import-dialog\">\r\n    <h1 mat-dialog-title class=\"dialog-title\">{{'device.import-title' | translate}}</h1>\r\n    <mat-icon (click)=\"cancel()\" class=\"dialog-close-btn\">clear</mat-icon>\r\n\r\n    <div mat-dialog-content class=\"import-content\">\r\n        <div class=\"import-form\">\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-file' | translate}}</span>\r\n                <input type=\"file\" accept=\".db,.csv,.txt\" (change)=\"onFile($event)\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-db-number' | translate}}</span>\r\n                <input type=\"number\" min=\"1\" max=\"65535\" [(ngModel)]=\"dbNumber\" (ngModelChange)=\"onDbNumberChange()\" name=\"dbNumber\" required>\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-base-offset' | translate}}</span>\r\n                <input type=\"number\" min=\"0\" [(ngModel)]=\"baseOffset\" name=\"baseOffset\">\r\n            </div>\r\n            <div class=\"my-form-field item-block\">\r\n                <span>{{'device.import-prefix' | translate}}</span>\r\n                <input type=\"text\" [(ngModel)]=\"prefixFilter\" name=\"prefixFilter\" placeholder=\"Status_, processo_\">\r\n            </div>\r\n        </div>\r\n\r\n        <div class=\"import-info\" *ngIf=\"fileName\">\r\n            <span>{{ fileName }} · {{ rows.length }} variáveis · <b class=\"ok\">{{ newCount }} novas</b></span>\r\n        </div>\r\n        <div class=\"import-error\" *ngIf=\"parseError\">{{ parseError }}</div>\r\n\r\n        <div class=\"import-preview\" *ngIf=\"rows.length\">\r\n            <table class=\"import-table\">\r\n                <thead>\r\n                    <tr>\r\n                        <th>{{'device.list-name' | translate}}</th>\r\n                        <th>{{'device.list-type' | translate}}</th>\r\n                        <th>{{'device.list-address' | translate}}</th>\r\n                        <th>{{'device.import-status' | translate}}</th>\r\n                    </tr>\r\n                </thead>\r\n                <tbody>\r\n                    <tr *ngFor=\"let r of visibleRows()\" [ngClass]=\"r.status\">\r\n                        <td>{{ r.name }}</td>\r\n                        <td>{{ r.fuxaType || '—' }}</td>\r\n                        <td>{{ r.address || '—' }}</td>\r\n                        <td>\r\n                            <span *ngIf=\"r.status === 'new'\">{{'device.import-new' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'duplicate'\">{{'device.import-duplicate' | translate}}</span>\r\n                            <span *ngIf=\"r.status === 'invalid'\">{{'device.import-invalid' | translate}} ({{ r.message }})</span>\r\n                        </td>\r\n                    </tr>\r\n                </tbody>\r\n            </table>\r\n        </div>\r\n\r\n        <p class=\"import-hint\">{{'device.import-hint' | translate}}</p>\r\n    </div>\r\n\r\n    <div mat-dialog-actions class=\"dialog-action\">\r\n        <button mat-raised-button (click)=\"cancel()\">{{'dlg.cancel' | translate}}</button>\r\n        <button mat-raised-button color=\"primary\" [disabled]=\"newCount === 0\" (click)=\"add()\">\r\n            {{'device.import-add' | translate}} ({{ newCount }})\r\n        </button>\r\n    </div>\r\n</div>\r\n";
+module.exports = "<div class=\"import-dialog\">\n    <h1 mat-dialog-title class=\"dialog-title\">{{'device.import-title' | translate}}</h1>\n    <mat-icon (click)=\"cancel()\" class=\"dialog-close-btn\">clear</mat-icon>\n\n    <div mat-dialog-content class=\"import-content\">\n        <div class=\"import-form\">\n            <div class=\"my-form-field item-block\">\n                <span>{{'device.import-file' | translate}}</span>\n                <input type=\"file\" accept=\".db,.csv,.txt\" (change)=\"onFile($event)\">\n            </div>\n            <div class=\"my-form-field item-block\">\n                <span>{{'device.import-db-number' | translate}}</span>\n                <input type=\"number\" min=\"1\" max=\"65535\" [(ngModel)]=\"dbNumber\" (ngModelChange)=\"onDbNumberChange()\" name=\"dbNumber\" required>\n            </div>\n            <div class=\"my-form-field item-block\">\n                <span>{{'device.import-base-offset' | translate}}</span>\n                <input type=\"number\" min=\"0\" [(ngModel)]=\"baseOffset\" name=\"baseOffset\">\n            </div>\n            <div class=\"my-form-field item-block\">\n                <span>{{'device.import-prefix' | translate}}</span>\n                <input type=\"text\" [(ngModel)]=\"prefixFilter\" name=\"prefixFilter\" placeholder=\"Status_, processo_\">\n            </div>\n        </div>\n\n        <div class=\"import-info\" *ngIf=\"fileName\">\n            <span>{{ fileName }} · {{ 'device.import-summary' | translate: { total: rows.length, selected: selectedCount } }}</span>\n        </div>\n        <div class=\"import-error\" *ngIf=\"parseError\">{{ parseError }}</div>\n\n        <div class=\"import-preview\" *ngIf=\"rows.length\">\n            <table class=\"import-table\">\n                <thead>\n                    <tr>\n                        <th class=\"import-check\">\n                            <input type=\"checkbox\" [checked]=\"allVisibleSelected\" [disabled]=\"newCount === 0\"\n                                (change)=\"toggleVisible($event.target.checked)\"\n                                [attr.aria-label]=\"'device.import-toggle-all' | translate\"\n                                [matTooltip]=\"'device.import-toggle-all' | translate\">\n                        </th>\n                        <th>{{'device.list-name' | translate}}</th>\n                        <th>{{'device.list-type' | translate}}</th>\n                        <th>{{'device.list-address' | translate}}</th>\n                        <th>{{'device.import-status' | translate}}</th>\n                    </tr>\n                </thead>\n                <tbody>\n                    <tr *ngFor=\"let r of visibleRows()\" [ngClass]=\"r.status\">\n                        <td class=\"import-check\">\n                            <input type=\"checkbox\" [checked]=\"r.status === 'new' && r.selected !== false\" [disabled]=\"r.status !== 'new'\"\n                                (change)=\"r.selected = $event.target.checked\" [attr.aria-label]=\"r.name\">\n                        </td>\n                        <td>{{ r.name }}</td>\n                        <td>{{ r.fuxaType || '—' }}</td>\n                        <td>{{ r.address || '—' }}</td>\n                        <td>\n                            <span *ngIf=\"r.status === 'new'\">{{'device.import-new' | translate}}</span>\n                            <span *ngIf=\"r.status === 'duplicate'\">{{'device.import-duplicate' | translate}}</span>\n                            <span *ngIf=\"r.status === 'invalid'\">{{'device.import-invalid' | translate}} ({{ r.message }})</span>\n                        </td>\n                    </tr>\n                </tbody>\n            </table>\n        </div>\n\n        <p class=\"import-hint\">{{'device.import-hint' | translate}}</p>\n    </div>\n\n    <div mat-dialog-actions class=\"dialog-action\">\n        <button mat-raised-button (click)=\"cancel()\">{{'dlg.cancel' | translate}}</button>\n        <button mat-raised-button color=\"primary\" [disabled]=\"selectedCount === 0\" (click)=\"add()\">\n            {{'device.import-add' | translate}} ({{ selectedCount }})\n        </button>\n    </div>\n</div>\n";
 
 /***/ }),
 
